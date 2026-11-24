@@ -58,6 +58,45 @@ A tela do aplicativo aceita:
 
 Nenhuma credencial real fica no código-fonte.
 
+## DVR na nuvem (v0.5)
+
+O celular Hub (o que fica em casa, no Wi‑Fi da câmera e no carregador) grava a câmera 24h em clipes MP4 curtos, sem recodificar, e envia cada clipe ao **Cloudflare R2**. Os outros celulares, com o mesmo app, assistem às gravações de qualquer lugar, sem Tailscale.
+
+- Plano grátis do R2: 10 GB guardados e download sem custo. O app apaga sozinho os clipes mais antigos quando passa do limite configurado (padrão 9 GB).
+- Sem internet, os clipes ficam no celular (até 3 GB) e sobem quando a conexão volta.
+- "Quase ao vivo": toca o clipe mais recente e segue para os próximos. O atraso é de mais ou menos a duração do clipe mais o tempo de envio (cerca de 30 a 60 s com clipes de 30 s).
+- Nesta versão o áudio não é gravado no DVR.
+
+### Configurar o Cloudflare R2 (uma vez)
+
+1. Crie uma conta em dash.cloudflare.com e abra **R2 Object Storage**. Na primeira vez a Cloudflare pode pedir um cartão como verificação; dentro do limite grátis nada é cobrado.
+2. Crie um bucket, por exemplo `meucftv-dvr`.
+3. Em **R2 > Manage API tokens**, crie um token com permissão **Object Read & Write**, restrito a esse bucket. Copie o **Access Key ID** e a **Secret Access Key** (a secreta só aparece uma vez). O **Account ID** aparece na página do R2.
+
+### No celular Hub (em casa)
+
+1. Configure a câmera normalmente.
+2. Em **DVR na nuvem > Configurar nuvem**, preencha Account ID, Access Key ID, Secret e bucket, ligue **Gravar neste celular** e salve.
+3. Toque em **Testar** e depois em **Iniciar Hub**. O status mostra cada clipe gravado e enviado.
+4. Deixe o app sem restrição de bateria nas configurações do Android.
+
+### Nos celulares que só assistem
+
+1. Instale o mesmo APK.
+2. No Hub, toque em **Copiar acesso** e envie o texto para você mesmo. No outro celular, copie esse texto e toque em **Colar acesso**.
+3. Use **Gravações na nuvem**: escolha o dia e o horário, ou toque em **Quase ao vivo**.
+
+Opcional, mais seguro: crie um segundo token R2 só de leitura (**Object Read only**) e use-o nos celulares visualizadores (em Configurar, troque as chaves).
+
+### Quanto tempo cabe
+
+Estimativa com 9 GB: stream principal 1080p (~2 Mbps) ≈ 10 horas; stream econômico `/onvif2` (~0,5 Mbps) ≈ 40 horas. O tempo real depende do bitrate da câmera.
+
+### Observações
+
+- O DVR abre uma conexão RTSP própria com a câmera. Algumas câmeras baratas aceitam poucas conexões ao mesmo tempo; se a imagem ao vivo falhar enquanto o DVR grava, use o stream econômico no DVR.
+- As credenciais do R2 ficam criptografadas no aparelho (Android Keystore). Não coloque chaves no repositório.
+
 ## Roadmap
 
 ### v0.1
@@ -71,3 +110,6 @@ NVR local, gravação contínua/eventos, retenção e histórico.
 
 ### v0.4
 Acesso remoto seguro sem expor diretamente as portas RTSP/ONVIF à internet.
+
+### v0.5
+DVR na nuvem: gravação contínua no Hub, envio ao Cloudflare R2, retenção automática e tela de gravações.

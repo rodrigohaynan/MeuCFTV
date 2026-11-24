@@ -464,6 +464,10 @@ private fun MeuCftvApp() {
                     }
                 }
             }
+
+            CloudDvrSection(
+                hubEnabled = hubEnabled
+            )
         }
     }
 }

@@ -1,0 +1,154 @@
+package com.rodrigohaynan.meucftv
+
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Envia os clipes prontos de [outbox] para o Cloudflare R2, do mais antigo
+ * para o mais novo, e apaga da nuvem os clipes mais antigos quando o total
+ * passa do limite configurado (para ficar dentro do plano grátis).
+ *
+ * Sem internet, os clipes ficam guardados no celular (até [LOCAL_MAX_BYTES])
+ * e são enviados quando a conexão voltar.
+ */
+class DvrUploader(
+    private val cloud: CloudConfig,
+    private val outbox: File,
+    private val onStatus: (String) -> Unit
+) {
+    private val running = AtomicBoolean(false)
+
+    @Volatile
+    private var worker: Thread? = null
+
+    fun start() {
+        if (!running.compareAndSet(false, true)) return
+        outbox.mkdirs()
+        worker = Thread({ loop() }, "MeuCFTV-Upload").apply { start() }
+    }
+
+    fun stop() {
+        running.set(false)
+        val thread = worker
+        worker = null
+        runCatching { thread?.interrupt() }
+    }
+
+    private fun loop() {
+        val client = R2Client(cloud)
+        var uploadsSinceCleanup = CLEANUP_EVERY
+        var backoffMs = 5_000L
+        var sent = 0
+
+        while (running.get()) {
+            try {
+                trimLocal()
+
+                val next = readyFiles().firstOrNull()
+                if (next == null) {
+                    if (uploadsSinceCleanup >= CLEANUP_EVERY) {
+                        enforceQuota(client)
+                        uploadsSinceCleanup = 0
+                    }
+                    if (!sleep(3_000)) break
+                    continue
+                }
+
+                val key = DvrKeys.keyForLocalName(next.name)
+                if (key == null) {
+                    next.delete()
+                    continue
+                }
+
+                client.putFile(key, next)
+                next.delete()
+                sent++
+                backoffMs = 5_000L
+
+                val queue = readyFiles().size
+                onStatus(
+                    "Nuvem: ${DvrKeys.timeLabel(key)} enviado às ${clock()} • " +
+                        "$sent enviados • fila $queue"
+                )
+
+                uploadsSinceCleanup++
+                if (uploadsSinceCleanup >= CLEANUP_EVERY) {
+                    enforceQuota(client)
+                    uploadsSinceCleanup = 0
+                }
+            } catch (_: InterruptedException) {
+                break
+            } catch (error: Exception) {
+                onStatus(
+                    "Nuvem: falha no envio (${error.message ?: error.javaClass.simpleName}) • " +
+                        "fila ${readyFiles().size} • nova tentativa em ${backoffMs / 1000}s"
+                )
+                if (!sleep(backoffMs)) break
+                backoffMs = (backoffMs * 2).coerceAtMost(120_000L)
+            }
+        }
+    }
+
+    private fun readyFiles(): List<File> =
+        outbox.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".mp4") }
+            ?.sortedBy { it.name.substringAfterLast("__").removeSuffix(".mp4") }
+            ?: emptyList()
+
+    /** Apaga os clipes mais antigos da nuvem quando passa do limite. */
+    private fun enforceQuota(client: R2Client) {
+        val listing = client.list(DvrKeys.ROOT)
+        var total = listing.objects.sumOf { it.size }
+        val limit = cloud.quotaBytes
+        if (total <= limit) return
+
+        val target = (limit * 0.95).toLong()
+        var removed = 0
+        for (obj in listing.objects.sortedBy { DvrKeys.stamp(it.key) }) {
+            if (total <= target) break
+            client.delete(obj.key)
+            total -= obj.size
+            removed++
+        }
+
+        if (removed > 0) {
+            onStatus("Nuvem: $removed clipes antigos apagados para respeitar o limite")
+        }
+    }
+
+    /** Evita lotar o celular se ficar muito tempo sem internet. */
+    private fun trimLocal() {
+        val files = readyFiles()
+        var total = files.sumOf { it.length() }
+        val free = outbox.usableSpace
+
+        for (file in files) {
+            val tooBig = total > LOCAL_MAX_BYTES
+            val lowSpace = free in 1 until LOCAL_MIN_FREE_BYTES
+            if (!tooBig && !lowSpace) break
+            total -= file.length()
+            file.delete()
+            if (lowSpace) break
+        }
+    }
+
+    private fun sleep(ms: Long): Boolean =
+        try {
+            Thread.sleep(ms)
+            running.get()
+        } catch (_: InterruptedException) {
+            false
+        }
+
+    private fun clock(): String =
+        SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+
+    companion object {
+        private const val CLEANUP_EVERY = 20
+        private const val LOCAL_MAX_BYTES = 3L * 1024 * 1024 * 1024
+        private const val LOCAL_MIN_FREE_BYTES = 500L * 1024 * 1024
+    }
+}

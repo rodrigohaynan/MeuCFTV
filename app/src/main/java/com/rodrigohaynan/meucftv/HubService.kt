@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import java.io.Closeable
+import java.io.File
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -38,6 +39,12 @@ class HubService : Service() {
     private var intentionalStop =
         false
 
+    private var dvrRecorder:
+        DvrRecorder? = null
+
+    private var dvrUploader:
+        DvrUploader? = null
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
@@ -63,6 +70,20 @@ class HubService : Service() {
             )
             stopSelf()
 
+            return START_NOT_STICKY
+        }
+
+        if (
+            intent?.action ==
+            ACTION_RELOAD_DVR
+        ) {
+            if (running.get()) {
+                stopDvr()
+                startDvr()
+                return START_STICKY
+            }
+
+            stopSelf(startId)
             return START_NOT_STICKY
         }
 
@@ -134,11 +155,73 @@ class HubService : Service() {
             it.start()
         }
 
+        startDvr()
+
         updateNotification()
+    }
+
+    private fun startDvr() {
+        val cloud =
+            CloudStore(this).load()
+
+        if (!cloud.dvrEnabled) {
+            DvrStatus.recorder =
+                "DVR na nuvem desligado neste celular"
+            DvrStatus.uploader = ""
+            return
+        }
+
+        if (!cloud.isConfigured) {
+            DvrStatus.recorder =
+                "DVR: configure a nuvem (R2) primeiro"
+            DvrStatus.uploader = ""
+            return
+        }
+
+        val camera =
+            SecureCameraStore(this).load()
+
+        if (!camera.isConfigured) {
+            DvrStatus.recorder =
+                "DVR: configure a câmera primeiro"
+            return
+        }
+
+        val outbox =
+            File(filesDir, "dvr_outbox")
+
+        dvrUploader = DvrUploader(
+            cloud,
+            outbox
+        ) {
+            DvrStatus.uploader = it
+        }.also {
+            it.start()
+        }
+
+        dvrRecorder = DvrRecorder(
+            camera,
+            cloud,
+            outbox
+        ) {
+            DvrStatus.recorder = it
+        }.also {
+            it.start()
+        }
+    }
+
+    private fun stopDvr() {
+        dvrRecorder?.stop()
+        dvrRecorder = null
+
+        dvrUploader?.stop()
+        dvrUploader = null
     }
 
     private fun stopHub() {
         running.set(false)
+
+        stopDvr()
 
         rtspRelay?.close()
         rtspRelay = null
@@ -272,7 +355,8 @@ class HubService : Service() {
 
         val text =
             if (remote != null) {
-                "Ativo • $remote • RTSP $RTSP_PROXY_PORT • ONVIF $ONVIF_PROXY_PORT"
+                "Ativo • $remote • RTSP $RTSP_PROXY_PORT • ONVIF $ONVIF_PROXY_PORT" +
+                    (if (dvrRecorder != null) " • DVR nuvem" else "")
             } else {
                 "Ativo • aguardando rede privada/Tailscale"
             }
@@ -514,6 +598,9 @@ class HubService : Service() {
 
         const val ACTION_STOP =
             "com.rodrigohaynan.meucftv.HUB_STOP"
+
+        const val ACTION_RELOAD_DVR =
+            "com.rodrigohaynan.meucftv.HUB_RELOAD_DVR"
 
         const val RTSP_PROXY_PORT =
             8554
