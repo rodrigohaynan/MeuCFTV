@@ -9,6 +9,7 @@ import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -43,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -583,7 +586,8 @@ private class VideoHolder {
 @Composable
 fun RecordingsScreen(
     hubEnabled: Boolean,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    preferredCamera: String? = null
 ) {
     val context = LocalContext.current
     val cloud = remember { CloudStore(context).load() }
@@ -607,14 +611,15 @@ fun RecordingsScreen(
                 }
             }
         } else {
-            CloudRecordingsCard(cloud = cloud)
+            CloudRecordingsCard(cloud = cloud, preferredCamera = preferredCamera)
         }
     }
 }
 
 @Composable
 private fun CloudRecordingsCard(
-    cloud: CloudConfig
+    cloud: CloudConfig,
+    preferredCamera: String? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -743,13 +748,19 @@ private fun CloudRecordingsCard(
         }
         result
             .onSuccess { list ->
-                cameras = list
+                // Abre na câmera que estava selecionada no Ao vivo, mesmo sem clipes.
+                val preferred = preferredCamera?.takeIf { it.isNotBlank() }
+                val all = if (preferred != null && !list.contains(preferred)) list + preferred else list
+                cameras = all
                 val selected = camera
-                if (selected == null || !list.contains(selected)) {
-                    camera = list.firstOrNull()
+                if (selected == null || !all.contains(selected)) {
+                    camera = preferred ?: all.firstOrNull()
                 }
-                if (list.isEmpty()) {
-                    info = "Ainda não há gravações na nuvem"
+                when {
+                    all.isEmpty() -> info = "Ainda não há gravações na nuvem"
+                    preferred != null && !list.contains(preferred) ->
+                        info = "A câmera $preferred ainda não enviou gravações. " +
+                            "No celular de casa, confira o Hub e \"Gravar neste celular\"."
                 }
             }
             .onFailure {
@@ -801,9 +812,11 @@ private fun CloudRecordingsCard(
             }
         }
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = Color.Black)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.Black)
         ) {
             Box(
                 modifier = Modifier
