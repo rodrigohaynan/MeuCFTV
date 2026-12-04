@@ -371,6 +371,9 @@ class R2Client(config: CloudConfig) {
 /** Nomes de arquivos locais e chaves na nuvem. */
 object DvrKeys {
     const val ROOT = "dvr/"
+    const val MOTION_SUFFIX = "_mov"
+
+    fun isMotion(key: String): Boolean = stamp(key).endsWith(MOTION_SUFFIX)
 
     private fun stampFormat() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
 

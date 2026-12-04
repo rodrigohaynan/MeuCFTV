@@ -33,13 +33,27 @@ jobs:
         with:
           gradle-version: "9.1.0"
 
+      - name: Prepare fixed signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.MEUCFTV_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.MEUCFTV_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/meucftv.keystore"
+            echo "MEUCFTV_KEYSTORE_FILE=$RUNNER_TEMP/meucftv.keystore" >> "$GITHUB_ENV"
+            echo "MEUCFTV_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "Assinatura fixa ativada"
+          else
+            echo "::warning::Segredos MEUCFTV_KEYSTORE_B64/MEUCFTV_KEYSTORE_PASSWORD ausentes: APK com assinatura debug temporaria"
+          fi
+
       - name: Build debug APK
         run: gradle :app:assembleDebug --no-daemon
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: MeuCFTV-v0.5.0-dvr-nuvem-debug
+          name: MeuCFTV-v0.6.0
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30

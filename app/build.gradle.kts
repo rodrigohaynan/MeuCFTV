@@ -11,8 +11,33 @@ android {
         applicationId = "com.rodrigohaynan.meucftv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 19
-        versionName = "0.5.0"
+        versionCode = 20
+        versionName = "0.6.0"
+    }
+
+    // Assinatura fixa: o GitHub Actions cria este arquivo a partir do segredo
+    // MEUCFTV_KEYSTORE_B64. Sem o segredo, usa a assinatura debug temporária.
+    val fixedKeystore = System.getenv("MEUCFTV_KEYSTORE_FILE")
+        ?.let { file(it) }
+        ?.takeIf { it.exists() }
+
+    signingConfigs {
+        if (fixedKeystore != null) {
+            create("fixa") {
+                storeFile = fixedKeystore
+                storePassword = System.getenv("MEUCFTV_KEYSTORE_PASSWORD")
+                keyAlias = "meucftv"
+                keyPassword = System.getenv("MEUCFTV_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            if (fixedKeystore != null) {
+                signingConfig = signingConfigs.getByName("fixa")
+            }
+        }
     }
 
     compileOptions {
@@ -36,6 +61,7 @@ dependencies {
 
     implementation(composeBom)
     implementation("androidx.activity:activity-compose:1.12.4")
+    implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")

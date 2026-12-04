@@ -30,6 +30,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -39,6 +41,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +52,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+
+private const val TAB_LIVE = 0
+private const val TAB_RECORDINGS = 1
+private const val TAB_SETTINGS = 2
 
 class MainActivity : ComponentActivity() {
 
@@ -78,7 +85,9 @@ private fun MeuCftvApp() {
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     var config by remember { mutableStateOf(store.load()) }
-    var showSettings by remember { mutableStateOf(!config.isConfigured) }
+    var tab by remember {
+        mutableStateOf(if (config.isConfigured) TAB_LIVE else TAB_SETTINGS)
+    }
     var status by remember { mutableStateOf("Pronto") }
     var audioDetected by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
@@ -223,251 +232,330 @@ private fun MeuCftvApp() {
         }
     }
 
+    fun selectTab(newTab: Int) {
+        if (newTab != TAB_LIVE) {
+            if (streamController.isRecording()) {
+                streamController.stopRecording { message ->
+                    mainHandler.post { status = message }
+                }
+                recording = false
+            }
+            stopTalkback()
+        }
+        tab = newTab
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("MeuCFTV") },
-                actions = {
-                    OutlinedButton(
-                        onClick = { showSettings = !showSettings },
-                        modifier = Modifier.padding(end = 8.dp)
-                    ) {
-                        Text(if (showSettings) "Fechar" else "Configurar")
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .padding(innerPadding)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            if (showSettings) {
-                CameraSettings(
-                    current = config,
-                    onSave = { newConfig ->
-                        if (streamController.isRecording()) {
-                            streamController.stopRecording { message ->
-                                mainHandler.post { status = message }
-                            }
-                        }
-
-                        stopTalkback()
-                        store.save(newConfig)
-                        config = newConfig
-                        showSettings = false
-                        audioDetected = false
-                        recording = false
-                        status = "Configuração salva"
-                    }
-                )
-            }
-
-            if (config.isConfigured) {
-                HubCard(
-                    enabled = hubEnabled,
-                    addresses = hubAddresses,
-                    onToggle = {
-                        if (hubEnabled) {
-                            stopHub()
-                        } else {
-                            startHub()
-                        }
-                    },
-                    onRefresh = {
-                        hubAddresses =
-                            HubNetworkInfo.addresses()
-
-                        status =
-                            if (
-                                hubAddresses.any {
-                                    it.isTailscale
-                                }
-                            ) {
-                                "Endereço remoto do Hub atualizado"
-                            } else {
-                                "Hub local encontrado • Tailscale ainda não detectado"
-                            }
-                    }
-                )
-
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        RtspPlayer(
-                            config = config,
-                            controller = streamController,
-                            onAudioDetected = {
-                                audioDetected = true
-                            },
-                            onStatus = {
-                                status = it
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-
-                Text(
-                    text = config.name,
-                    style = MaterialTheme.typography.titleLarge
-                )
-
-                CameraMediaControls(
-                    audioDetected = audioDetected,
-                    muted = muted,
-                    volumePercent = volumePercent,
-                    recording = recording,
-                    talking = talking,
-                    talkbackCodec = config.talkbackCodec,
-                    onTalkbackCodecChange = { codec ->
-                        if (talking || talkback.isTalking()) {
-                            stopTalkback()
-                        }
-
-                        val updated = config.copy(
-                            talkbackCodec = codec
-                        )
-
-                        store.save(updated)
-                        config = updated
-                        status = "Modo de fala: ${codec.displayName}"
-                    },
-                    onVolumeDown = {
-                        audioManager.adjustStreamVolume(
-                            AudioManager.STREAM_MUSIC,
-                            AudioManager.ADJUST_LOWER,
-                            AudioManager.FLAG_SHOW_UI
-                        )
-                        muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
-                        volumePercent = getVolumePercent(audioManager)
-                    },
-                    onToggleMute = {
-                        val direction =
-                            if (audioManager.isStreamMute(AudioManager.STREAM_MUSIC)) {
-                                AudioManager.ADJUST_UNMUTE
-                            } else {
-                                AudioManager.ADJUST_MUTE
-                            }
-
-                        audioManager.adjustStreamVolume(
-                            AudioManager.STREAM_MUSIC,
-                            direction,
-                            AudioManager.FLAG_SHOW_UI
-                        )
-
-                        muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
-                        volumePercent = getVolumePercent(audioManager)
-                    },
-                    onVolumeUp = {
-                        audioManager.adjustStreamVolume(
-                            AudioManager.STREAM_MUSIC,
-                            AudioManager.ADJUST_RAISE,
-                            AudioManager.FLAG_SHOW_UI
-                        )
-                        muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
-                        volumePercent = getVolumePercent(audioManager)
-                    },
-                    onTalkPress = {
-                        if (
-                            context.checkSelfPermission(
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                        ) {
-                            startTalkbackIfPermitted()
-                        } else {
-                            microphonePermissionLauncher.launch(
-                                Manifest.permission.RECORD_AUDIO
+                title = {
+                    Column {
+                        Text("MeuCFTV")
+                        if (config.isConfigured) {
+                            Text(
+                                text = config.name,
+                                style = MaterialTheme.typography.bodySmall
                             )
                         }
-                    },
-                    onTalkRelease = {
-                        stopTalkback()
-                    },
-                    onSnapshot = {
-                        streamController.captureSnapshot(context) {
-                            status = it
-                        }
-                    },
-                    onToggleRecording = {
-                        if (streamController.isRecording()) {
-                            streamController.stopRecording { message ->
-                                status = message
+                    }
+                },
+                actions = {
+                    if (hubEnabled) {
+                        Text(
+                            "● Hub",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 16.dp)
+                        )
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = tab == TAB_LIVE,
+                    onClick = { selectTab(TAB_LIVE) },
+                    icon = { Text("📹") },
+                    label = { Text("Ao vivo") }
+                )
+                NavigationBarItem(
+                    selected = tab == TAB_RECORDINGS,
+                    onClick = { selectTab(TAB_RECORDINGS) },
+                    icon = { Text("🎞️") },
+                    label = { Text("Gravações") }
+                )
+                NavigationBarItem(
+                    selected = tab == TAB_SETTINGS,
+                    onClick = { selectTab(TAB_SETTINGS) },
+                    icon = { Text("⚙️") },
+                    label = { Text("Configurações") }
+                )
+            }
+        }
+    ) { innerPadding ->
+        key(tab) {
+            Column(
+                modifier = Modifier
+                    .padding(innerPadding)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                when (tab) {
+                    TAB_LIVE -> {
+                        if (config.isConfigured) {
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 9f),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    RtspPlayer(
+                                        config = config,
+                                        controller = streamController,
+                                        onAudioDetected = {
+                                            audioDetected = true
+                                        },
+                                        onStatus = {
+                                            status = it
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
-                            recording = false
+
+                            Text(
+                                text = config.name,
+                                style = MaterialTheme.typography.titleLarge
+                            )
+
+                            CameraMediaControls(
+                                audioDetected = audioDetected,
+                                muted = muted,
+                                volumePercent = volumePercent,
+                                recording = recording,
+                                talking = talking,
+                                talkbackCodec = config.talkbackCodec,
+                                onTalkbackCodecChange = { codec ->
+                                    if (talking || talkback.isTalking()) {
+                                        stopTalkback()
+                                    }
+
+                                    val updated = config.copy(
+                                        talkbackCodec = codec
+                                    )
+
+                                    store.save(updated)
+                                    config = updated
+                                    status = "Modo de fala: ${codec.displayName}"
+                                },
+                                onVolumeDown = {
+                                    audioManager.adjustStreamVolume(
+                                        AudioManager.STREAM_MUSIC,
+                                        AudioManager.ADJUST_LOWER,
+                                        AudioManager.FLAG_SHOW_UI
+                                    )
+                                    muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
+                                    volumePercent = getVolumePercent(audioManager)
+                                },
+                                onToggleMute = {
+                                    val direction =
+                                        if (audioManager.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                                            AudioManager.ADJUST_UNMUTE
+                                        } else {
+                                            AudioManager.ADJUST_MUTE
+                                        }
+
+                                    audioManager.adjustStreamVolume(
+                                        AudioManager.STREAM_MUSIC,
+                                        direction,
+                                        AudioManager.FLAG_SHOW_UI
+                                    )
+
+                                    muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
+                                    volumePercent = getVolumePercent(audioManager)
+                                },
+                                onVolumeUp = {
+                                    audioManager.adjustStreamVolume(
+                                        AudioManager.STREAM_MUSIC,
+                                        AudioManager.ADJUST_RAISE,
+                                        AudioManager.FLAG_SHOW_UI
+                                    )
+                                    muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
+                                    volumePercent = getVolumePercent(audioManager)
+                                },
+                                onTalkPress = {
+                                    if (
+                                        context.checkSelfPermission(
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        startTalkbackIfPermitted()
+                                    } else {
+                                        microphonePermissionLauncher.launch(
+                                            Manifest.permission.RECORD_AUDIO
+                                        )
+                                    }
+                                },
+                                onTalkRelease = {
+                                    stopTalkback()
+                                },
+                                onSnapshot = {
+                                    streamController.captureSnapshot(context) {
+                                        status = it
+                                    }
+                                },
+                                onToggleRecording = {
+                                    if (streamController.isRecording()) {
+                                        streamController.stopRecording { message ->
+                                            status = message
+                                        }
+                                        recording = false
+                                    } else {
+                                        recording = true
+                                        streamController.startRecording(
+                                            context = context,
+                                            config = config
+                                        ) { message ->
+                                            status = message
+                                            if (!streamController.isRecording()) {
+                                                recording = false
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+
+                            PtzControls(
+                                onMove = { pan, tilt ->
+                                    scope.launch {
+                                        status = "Movendo câmera..."
+                                        runCatching {
+                                            onvif.moveFor(pan = pan, tilt = tilt)
+                                        }.onSuccess {
+                                            status = "PTZ OK"
+                                        }.onFailure {
+                                            status = "Falha PTZ: ${it.message ?: "erro desconhecido"}"
+                                        }
+                                    }
+                                },
+                                onTest = {
+                                    scope.launch {
+                                        status = "Testando ONVIF..."
+                                        runCatching {
+                                            onvif.testConnection()
+                                        }.onSuccess {
+                                            status = it
+                                        }.onFailure {
+                                            status = "Falha ONVIF: ${it.message ?: "erro desconhecido"}"
+                                        }
+                                    }
+                                }
+                            )
+
+                            Text(
+                                text = status,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                         } else {
-                            recording = true
-                            streamController.startRecording(
-                                context = context,
-                                config = config
-                            ) { message ->
-                                status = message
-                                if (!streamController.isRecording()) {
-                                    recording = false
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        "Cadastre a câmera para iniciar",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        "Use o IP local da câmera, a porta RTSP, a porta ONVIF " +
+                                            "e a senha definida na conexão NVR."
+                                    )
+                                    Button(onClick = { selectTab(TAB_SETTINGS) }) {
+                                        Text("Abrir Configurações")
+                                    }
                                 }
                             }
                         }
                     }
-                )
 
-                PtzControls(
-                    onMove = { pan, tilt ->
-                        scope.launch {
-                            status = "Movendo câmera..."
-                            runCatching {
-                                onvif.moveFor(pan = pan, tilt = tilt)
-                            }.onSuccess {
-                                status = "PTZ OK"
-                            }.onFailure {
-                                status = "Falha PTZ: ${it.message ?: "erro desconhecido"}"
-                            }
-                        }
-                    },
-                    onTest = {
-                        scope.launch {
-                            status = "Testando ONVIF..."
-                            runCatching {
-                                onvif.testConnection()
-                            }.onSuccess {
-                                status = it
-                            }.onFailure {
-                                status = "Falha ONVIF: ${it.message ?: "erro desconhecido"}"
-                            }
-                        }
+                    TAB_RECORDINGS -> {
+                        RecordingsScreen(
+                            hubEnabled = hubEnabled,
+                            onOpenSettings = { selectTab(TAB_SETTINGS) }
+                        )
                     }
-                )
 
-                Text(
-                    text = status,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            } else {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(18.dp)) {
+                    else -> {
                         Text(
-                            "Cadastre a câmera para iniciar",
+                            "Câmera",
                             style = MaterialTheme.typography.titleMedium
                         )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Use o IP local da câmera, a porta RTSP, a porta ONVIF " +
-                                "e a senha definida na conexão NVR."
+
+                        CameraSettings(
+                            current = config,
+                            onSave = { newConfig ->
+                                if (streamController.isRecording()) {
+                                    streamController.stopRecording { message ->
+                                        mainHandler.post { status = message }
+                                    }
+                                }
+
+                                stopTalkback()
+                                store.save(newConfig)
+                                config = newConfig
+                                tab = TAB_LIVE
+                                audioDetected = false
+                                recording = false
+                                status = "Configuração salva"
+                            }
                         )
+
+                        if (config.isConfigured) {
+                            HubCard(
+                                enabled = hubEnabled,
+                                addresses = hubAddresses,
+                                onToggle = {
+                                    if (hubEnabled) {
+                                        stopHub()
+                                    } else {
+                                        startHub()
+                                    }
+                                },
+                                onRefresh = {
+                                    hubAddresses =
+                                        HubNetworkInfo.addresses()
+
+                                    status =
+                                        if (
+                                            hubAddresses.any {
+                                                it.isTailscale
+                                            }
+                                        ) {
+                                            "Endereço remoto do Hub atualizado"
+                                        } else {
+                                            "Hub local encontrado • Tailscale ainda não detectado"
+                                        }
+                                }
+                            )
+                        }
+
+                        CloudSettingsCard(
+                            hubEnabled = hubEnabled
+                        )
+
+                        if (status.isNotBlank()) {
+                            Text(
+                                text = status,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                 }
             }
-
-            CloudDvrSection(
-                hubEnabled = hubEnabled
-            )
         }
     }
 }

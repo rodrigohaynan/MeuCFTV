@@ -26,7 +26,10 @@ data class CloudConfig(
     val quotaGb: Double = 9.0,
     val segmentSeconds: Int = 30,
     val useSubStream: Boolean = false,
-    val dvrEnabled: Boolean = false
+    val dvrEnabled: Boolean = false,
+    val recordAudio: Boolean = true,
+    /** 0 = desligada, 1 = baixa, 2 = média, 3 = alta */
+    val motionSensitivity: Int = 2
 ) {
     val isConfigured: Boolean
         get() = accountId.isNotBlank() &&
@@ -91,7 +94,9 @@ class CloudStore(context: Context) {
         quotaGb = prefs.getFloat("quota_gb", 9f).toDouble(),
         segmentSeconds = prefs.getInt("segment_seconds", 30),
         useSubStream = prefs.getBoolean("use_sub_stream", false),
-        dvrEnabled = prefs.getBoolean("dvr_enabled", false)
+        dvrEnabled = prefs.getBoolean("dvr_enabled", false),
+        recordAudio = prefs.getBoolean("record_audio", true),
+        motionSensitivity = prefs.getInt("motion_sensitivity", 2)
     )
 
     fun save(config: CloudConfig) {
@@ -104,6 +109,8 @@ class CloudStore(context: Context) {
             .putInt("segment_seconds", config.segmentSeconds.coerceIn(10, 300))
             .putBoolean("use_sub_stream", config.useSubStream)
             .putBoolean("dvr_enabled", config.dvrEnabled)
+            .putBoolean("record_audio", config.recordAudio)
+            .putInt("motion_sensitivity", config.motionSensitivity.coerceIn(0, 3))
             .apply()
     }
 

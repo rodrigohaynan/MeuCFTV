@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -20,6 +21,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -29,16 +32,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.text.SimpleDateFormat
@@ -58,8 +62,51 @@ private fun reloadDvr(context: Context) {
     }
 }
 
+private val SENSITIVITY_LABELS = listOf("Desligada", "Baixa", "Média", "Alta")
+
+/** Status do DVR (só aparece no celular que grava). */
 @Composable
-fun CloudDvrSection(
+fun DvrStatusCard(hubEnabled: Boolean) {
+    val context = LocalContext.current
+    val cloud = remember { CloudStore(context).load() }
+    if (!cloud.dvrEnabled) return
+
+    var dvrStatus by remember { mutableStateOf(DvrStatus.summary()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            dvrStatus = DvrStatus.summary()
+            delay(2_000)
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                if (hubEnabled) "● Este celular está gravando" else "Gravação parada",
+                style = MaterialTheme.typography.titleSmall
+            )
+            Text(
+                when {
+                    !hubEnabled -> "Ligue o Hub em Configurações para gravar."
+                    dvrStatus.isBlank() -> "Iniciando..."
+                    else -> dvrStatus
+                },
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+@Composable
+fun CloudSettingsCard(
     hubEnabled: Boolean
 ) {
     val context = LocalContext.current
@@ -69,14 +116,6 @@ fun CloudDvrSection(
     var cloud by remember { mutableStateOf(store.load()) }
     var editing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    var dvrStatus by remember { mutableStateOf(DvrStatus.summary()) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            dvrStatus = DvrStatus.summary()
-            delay(2_000)
-        }
-    }
 
     fun applyConfig(updated: CloudConfig, note: String) {
         store.save(updated)
@@ -108,14 +147,11 @@ fun CloudDvrSection(
                 style = MaterialTheme.typography.bodySmall
             )
 
-            if (cloud.dvrEnabled && hubEnabled && dvrStatus.isNotBlank()) {
-                Text(dvrStatus, style = MaterialTheme.typography.bodyMedium)
-            }
-
-            if (cloud.dvrEnabled && !hubEnabled) {
+            if (cloud.isConfigured && cloud.dvrEnabled && !editing) {
                 Text(
-                    "Ligue o Hub para começar a gravar.",
-                    style = MaterialTheme.typography.bodyMedium
+                    "Áudio: ${if (cloud.recordAudio) "gravando" else "desligado"} • " +
+                        "Movimento: ${SENSITIVITY_LABELS[cloud.motionSensitivity.coerceIn(0, 3)]}",
+                    style = MaterialTheme.typography.bodySmall
                 )
             }
 
@@ -205,12 +241,13 @@ fun CloudDvrSection(
             if (message.isNotBlank()) {
                 Text(message, style = MaterialTheme.typography.bodySmall)
             }
-        }
-    }
 
-    if (cloud.isConfigured) {
-        key(cloud) {
-            CloudRecordingsCard(cloud = cloud)
+            if (hubEnabled && cloud.dvrEnabled && !editing) {
+                Text(
+                    "As mudanças valem na hora para o Hub ligado.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
         }
     }
 }
@@ -229,6 +266,8 @@ private fun CloudSettingsForm(
     var segment by remember { mutableStateOf(current.segmentSeconds.toString()) }
     var subStream by remember { mutableStateOf(current.useSubStream) }
     var dvrEnabled by remember { mutableStateOf(current.dvrEnabled) }
+    var recordAudio by remember { mutableStateOf(current.recordAudio) }
+    var sensitivity by remember { mutableStateOf(current.motionSensitivity.coerceIn(0, 3)) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
@@ -291,10 +330,34 @@ private fun CloudSettingsForm(
         )
 
         SwitchRow(
+            label = "Gravar o áudio da câmera",
+            checked = recordAudio,
+            onChange = { recordAudio = it }
+        )
+
+        SwitchRow(
             label = "Stream econômico (/onvif2): menor qualidade, mais horas guardadas",
             checked = subStream,
             onChange = { subStream = it }
         )
+
+        Text(
+            "Sensibilidade da detecção de movimento",
+            style = MaterialTheme.typography.bodyMedium
+        )
+
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SENSITIVITY_LABELS.forEachIndexed { index, label ->
+                if (index == sensitivity) {
+                    Button(onClick = { sensitivity = index }) { Text(label) }
+                } else {
+                    OutlinedButton(onClick = { sensitivity = index }) { Text(label) }
+                }
+            }
+        }
 
         Text(
             "Ligue \"Gravar\" só no celular de casa. Nos celulares que só assistem, deixe desligado.",
@@ -313,7 +376,9 @@ private fun CloudSettingsForm(
                             quotaGb = quota.replace(',', '.').toDoubleOrNull() ?: 9.0,
                             segmentSeconds = segment.toIntOrNull()?.coerceIn(10, 300) ?: 30,
                             useSubStream = subStream,
-                            dvrEnabled = dvrEnabled
+                            dvrEnabled = dvrEnabled,
+                            recordAudio = recordAudio,
+                            motionSensitivity = sensitivity
                         )
                     )
                 }
@@ -352,10 +417,44 @@ private class VideoHolder {
     var view: VideoView? = null
 }
 
+/** Aba Gravações. */
+@Composable
+fun RecordingsScreen(
+    hubEnabled: Boolean,
+    onOpenSettings: () -> Unit
+) {
+    val context = LocalContext.current
+    val cloud = remember { CloudStore(context).load() }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        DvrStatusCard(hubEnabled = hubEnabled)
+
+        if (!cloud.isConfigured) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Nuvem não configurada", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Configure o Cloudflare R2 ou toque em Colar acesso " +
+                            "com o acesso copiado do celular de casa.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Button(onClick = onOpenSettings) { Text("Abrir Configurações") }
+                }
+            }
+        } else {
+            CloudRecordingsCard(cloud = cloud)
+        }
+    }
+}
+
 @Composable
 private fun CloudRecordingsCard(
     cloud: CloudConfig
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val client = remember { R2Client(cloud) }
     val holder = remember { VideoHolder() }
@@ -367,8 +466,13 @@ private fun CloudRecordingsCard(
     var hour by remember { mutableStateOf<Int?>(null) }
     var playing by remember { mutableStateOf<String?>(null) }
     var live by remember { mutableStateOf(false) }
+    var motionOnly by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf("") }
     var refreshTick by remember { mutableStateOf(0) }
+
+    fun visibleClips(): List<String> =
+        if (motionOnly) clips.filter { DvrKeys.isMotion(it) } else clips
 
     suspend fun loadClips(slug: String, day: String): List<String> =
         withContext(Dispatchers.IO) {
@@ -390,6 +494,7 @@ private fun CloudRecordingsCard(
                 return@launch
             }
             info = "Reproduzindo ${DvrKeys.timeLabel(key)}" +
+                (if (DvrKeys.isMotion(key)) " • movimento" else "") +
                 (if (live) " • quase ao vivo" else "")
             holder.view?.setVideoURI(Uri.parse(url))
             holder.view?.start()
@@ -436,13 +541,43 @@ private fun CloudRecordingsCard(
             followLive(current)
             return
         }
-        val index = clips.indexOf(current)
-        if (index >= 0 && index + 1 < clips.size) {
-            val next = clips[index + 1]
+        val list = visibleClips()
+        val index = list.indexOf(current)
+        if (index >= 0 && index + 1 < list.size) {
+            val next = list[index + 1]
             hour = DvrKeys.hour(next)
             play(next)
         } else {
-            info = "Fim das gravações deste dia"
+            info = if (motionOnly) "Fim dos clipes com movimento deste dia" else "Fim das gravações deste dia"
+        }
+    }
+
+    fun runClipAction(label: String, action: (String, String) -> Any?) {
+        val key = playing ?: return
+        val slug = camera ?: "camera"
+        busy = true
+        info = "$label..."
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val url = client.presignGet(key)
+                    action(url, ClipActions.displayName(key, slug))
+                }
+            }
+            busy = false
+            result
+                .onSuccess { value ->
+                    if (value is Intent) {
+                        info = "Escolha o app para enviar o clipe"
+                        runCatching { context.startActivity(value) }
+                            .onFailure { info = "Nenhum app para compartilhar" }
+                    } else {
+                        info = value?.toString() ?: "Pronto"
+                    }
+                }
+                .onFailure {
+                    info = "Falha: ${it.message ?: it.javaClass.simpleName}"
+                }
         }
     }
 
@@ -479,7 +614,7 @@ private fun CloudRecordingsCard(
                 clips = list
                 hour = list.lastOrNull()?.let { DvrKeys.hour(it) }
                 if (list.isEmpty()) {
-                    info = "Sem clipes em ${dayLabel(dayOffset)}"
+                    info = "Sem clipes em ${dayLabel(dayOffset).lowercase(Locale("pt", "BR"))}"
                 }
             }
             .onFailure {
@@ -493,37 +628,33 @@ private fun CloudRecordingsCard(
         }
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text("Gravações na nuvem", style = MaterialTheme.typography.titleMedium)
-
-            if (cameras.size > 1) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    cameras.forEach { slug ->
-                        if (slug == camera) {
-                            Button(onClick = {}) { Text(slug) }
-                        } else {
-                            OutlinedButton(
-                                onClick = {
-                                    live = false
-                                    camera = slug
-                                }
-                            ) {
-                                Text(slug)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (cameras.size > 1) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                cameras.forEach { slug ->
+                    if (slug == camera) {
+                        Button(onClick = {}) { Text(slug) }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                live = false
+                                camera = slug
                             }
+                        ) {
+                            Text(slug)
                         }
                     }
                 }
-            } else if (camera != null) {
-                Text("Câmera: $camera", style = MaterialTheme.typography.bodyMedium)
             }
+        }
 
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = Color.Black)
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -547,110 +678,213 @@ private fun CloudRecordingsCard(
 
                 if (playing == null) {
                     Text(
-                        "Escolha um horário abaixo ou toque em Quase ao vivo",
-                        style = MaterialTheme.typography.bodySmall
+                        "Escolha um horário ou toque em Quase ao vivo",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium
                     )
                 }
             }
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        live = false
-                        dayOffset += 1
-                    }
-                ) {
-                    Text("◀")
-                }
-
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    dayLabel(dayOffset),
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyLarge
+                    camera ?: "Gravações",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Text(
+                    playing?.let { "Clipe ${DvrKeys.timeLabel(it)}" } ?: "Nenhum clipe aberto",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            Button(
+                onClick = {
+                    live = true
+                    motionOnly = false
+                    dayOffset = 0
+                    followLive(null)
+                },
+                enabled = camera != null
+            ) {
+                Text(if (live) "● Ao vivo" else "Quase ao vivo")
+            }
+        }
+
+        if (playing != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = {
+                        runClipAction("Salvando na galeria") { url, name ->
+                            ClipActions.saveToGallery(context, url, name)
+                        }
+                    }
+                ) {
+                    Text("Salvar na galeria")
+                }
 
                 OutlinedButton(
+                    enabled = !busy,
                     onClick = {
-                        if (dayOffset > 0) {
-                            live = false
-                            dayOffset -= 1
+                        runClipAction("Preparando para compartilhar") { url, name ->
+                            ClipActions.prepareShare(context, url, name)
                         }
-                    },
-                    enabled = dayOffset > 0
+                    }
                 ) {
-                    Text("▶")
+                    Text("Compartilhar")
                 }
             }
+        }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        live = true
-                        dayOffset = 0
-                        followLive(null)
-                    },
-                    enabled = camera != null
-                ) {
-                    Text(if (live) "● Quase ao vivo" else "Quase ao vivo")
-                }
+        if (info.isNotBlank()) {
+            Text(info, style = MaterialTheme.typography.bodySmall)
+        }
 
-                OutlinedButton(onClick = { refreshTick += 1 }) {
-                    Text("Atualizar")
-                }
-            }
-
-            if (info.isNotBlank()) {
-                Text(info, style = MaterialTheme.typography.bodySmall)
-            }
-
-            val byHour = clips.groupBy { DvrKeys.hour(it) }
-
-            if (byHour.isNotEmpty()) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    byHour.keys.sorted().forEach { h ->
-                        val label = String.format(Locale.US, "%02dh", h)
-                        if (h == hour) {
-                            Button(onClick = { hour = h }) { Text(label) }
-                        } else {
-                            OutlinedButton(onClick = { hour = h }) { Text(label) }
+                    OutlinedButton(
+                        onClick = {
+                            live = false
+                            dayOffset += 1
                         }
+                    ) {
+                        Text("◀")
+                    }
+
+                    Text(
+                        dayLabel(dayOffset),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+
+                    OutlinedButton(
+                        onClick = {
+                            if (dayOffset > 0) {
+                                live = false
+                                dayOffset -= 1
+                            }
+                        },
+                        enabled = dayOffset > 0
+                    ) {
+                        Text("▶")
                     }
                 }
 
-                val hourClips = hour?.let { byHour[it] }.orEmpty()
+                val motionCount = clips.count { DvrKeys.isMotion(it) }
 
-                hourClips.chunked(3).forEach { rowClips ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (motionOnly) {
+                        Button(onClick = { motionOnly = false }) {
+                            Text("● Só movimento ($motionCount)")
+                        }
+                    } else {
+                        OutlinedButton(onClick = { motionOnly = true }) {
+                            Text("Só movimento ($motionCount)")
+                        }
+                    }
+
+                    OutlinedButton(onClick = { refreshTick += 1 }) {
+                        Text("Atualizar")
+                    }
+                }
+
+                val shown = visibleClips()
+                val byHour = shown.groupBy { DvrKeys.hour(it) }
+
+                if (byHour.isEmpty()) {
+                    Text(
+                        if (motionOnly) "Nenhum movimento neste dia" else "Nenhum clipe neste dia",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    val selectedHour = hour?.takeIf { byHour.containsKey(it) }
+                        ?: byHour.keys.maxOrNull()
+
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        rowClips.forEach { clipKey ->
-                            val label = DvrKeys.timeLabel(clipKey)
-                            val onClick = {
-                                live = false
-                                play(clipKey)
-                            }
-                            if (clipKey == playing) {
-                                Button(onClick = onClick, modifier = Modifier.weight(1f)) {
-                                    Text(label)
-                                }
+                        byHour.keys.sorted().forEach { h ->
+                            val moves = byHour[h].orEmpty().count { DvrKeys.isMotion(it) }
+                            val label = String.format(Locale.US, "%02dh", h) +
+                                if (moves > 0 && !motionOnly) " •$moves" else ""
+                            if (h == selectedHour) {
+                                Button(
+                                    onClick = { hour = h },
+                                    contentPadding = PaddingValues(horizontal = 12.dp)
+                                ) { Text(label) }
                             } else {
-                                OutlinedButton(onClick = onClick, modifier = Modifier.weight(1f)) {
-                                    Text(label)
-                                }
+                                OutlinedButton(
+                                    onClick = { hour = h },
+                                    contentPadding = PaddingValues(horizontal = 12.dp)
+                                ) { Text(label) }
                             }
-                        }
-                        repeat(3 - rowClips.size) {
-                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
+
+                    val hourClips = selectedHour?.let { byHour[it] }.orEmpty()
+
+                    hourClips.chunked(3).forEach { rowClips ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowClips.forEach { clipKey ->
+                                val isMotion = DvrKeys.isMotion(clipKey)
+                                val label = (if (isMotion) "● " else "") + DvrKeys.timeLabel(clipKey)
+                                val onClick = {
+                                    live = false
+                                    play(clipKey)
+                                }
+                                val padding = PaddingValues(horizontal = 4.dp)
+                                when {
+                                    clipKey == playing -> Button(
+                                        onClick = onClick,
+                                        contentPadding = padding,
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text(label, maxLines = 1) }
+
+                                    isMotion -> FilledTonalButton(
+                                        onClick = onClick,
+                                        contentPadding = padding,
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text(label, maxLines = 1) }
+
+                                    else -> OutlinedButton(
+                                        onClick = onClick,
+                                        contentPadding = padding,
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text(label, maxLines = 1) }
+                                }
+                            }
+                            repeat(3 - rowClips.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    Text(
+                        "● = clipe com movimento",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
         }
@@ -669,7 +903,7 @@ private fun dayLabel(offset: Int): String = when (offset) {
     else -> {
         val calendar = Calendar.getInstance()
         calendar.add(Calendar.DAY_OF_YEAR, -offset)
-        SimpleDateFormat("dd/MM/yyyy", Locale.US).format(calendar.time)
+        SimpleDateFormat("EEE, dd/MM", Locale("pt", "BR")).format(calendar.time)
     }
 }
 

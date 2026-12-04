@@ -65,7 +65,9 @@ O celular Hub (o que fica em casa, no Wi‑Fi da câmera e no carregador) grava 
 - Plano grátis do R2: 10 GB guardados e download sem custo. O app apaga sozinho os clipes mais antigos quando passa do limite configurado (padrão 9 GB).
 - Sem internet, os clipes ficam no celular (até 3 GB) e sobem quando a conexão volta.
 - "Quase ao vivo": toca o clipe mais recente e segue para os próximos. O atraso é de mais ou menos a duração do clipe mais o tempo de envio (cerca de 30 a 60 s com clipes de 30 s).
-- Nesta versão o áudio não é gravado no DVR.
+- Áudio da câmera gravado junto (AAC direto ou G.711 convertido para AAC). Pode ser desligado em Configurações.
+- Detecção de movimento sem decodificar o vídeo (pelo tamanho dos quadros comprimidos). Clipes com movimento ganham `_mov` no nome e aparecem com ● na aba Gravações, com o filtro "Só movimento". Sensibilidade: desligada, baixa, média ou alta.
+- Na aba Gravações: "Salvar na galeria" (Filmes/MeuCFTV) e "Compartilhar" (WhatsApp etc.).
 
 ### Configurar o Cloudflare R2 (uma vez)
 
@@ -113,3 +115,15 @@ Acesso remoto seguro sem expor diretamente as portas RTSP/ONVIF à internet.
 
 ### v0.5
 DVR na nuvem: gravação contínua no Hub, envio ao Cloudflare R2, retenção automática e tela de gravações.
+
+### v0.6
+App em abas (Ao vivo, Gravações, Configurações), detecção de movimento, áudio no DVR, salvar/compartilhar clipes e assinatura fixa do APK.
+
+## Assinatura fixa do APK
+
+Para atualizar o app sem desinstalar, o GitHub Actions assina o APK com uma chave fixa guardada em dois segredos do repositório (Settings > Secrets and variables > Actions):
+
+- `MEUCFTV_KEYSTORE_B64`: o arquivo da chave em base64
+- `MEUCFTV_KEYSTORE_PASSWORD`: a senha da chave
+
+Sem esses segredos, a compilação continua funcionando, mas com assinatura temporária (cada versão exige desinstalar a anterior). Nunca coloque a chave ou a senha no código.
