@@ -343,7 +343,8 @@ class LiveActions(
     val onPtzMove: (Float, Float) -> Unit,
     val onPtzTest: () -> Unit,
     val onOpenRecordings: () -> Unit,
-    val onToggleFullscreen: () -> Unit
+    val onToggleFullscreen: () -> Unit,
+    val onMosaicChange: (Boolean) -> Unit = {}
 )
 
 class LiveState(
@@ -371,8 +372,42 @@ fun LiveScreen(
     player: @Composable (Modifier) -> Unit
 ) {
     var panel by remember { mutableStateOf(LivePanel.PTZ) }
+    var mosaic by remember { mutableStateOf(false) }
+
+    fun setMosaic(on: Boolean) {
+        if (on == mosaic) return
+        actions.onMosaicChange(on)
+        mosaic = on
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (mosaic) {
+                OutlinedButton(onClick = { setMosaic(false) }) { Text("▢  Uma câmera") }
+                Button(onClick = {}) { Text("▦  Mosaico") }
+            } else {
+                Button(onClick = {}) { Text("▢  Uma câmera") }
+                OutlinedButton(onClick = { setMosaic(true) }) { Text("▦  Mosaico") }
+            }
+        }
+
+        if (mosaic) {
+            MosaicView(
+                cameras = state.cameras,
+                onOpenCamera = { camera ->
+                    setMosaic(false)
+                    actions.onSelectCamera(camera)
+                },
+                onOpenRecordings = actions.onOpenRecordings
+            )
+            return@Column
+        }
+
         if (state.cameras.size > 1) {
             Row(
                 modifier = Modifier

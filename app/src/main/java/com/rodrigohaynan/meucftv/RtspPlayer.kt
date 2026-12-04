@@ -38,6 +38,7 @@ fun RtspPlayer(
     ) {
         var view by remember { mutableStateOf<RtspSurfaceView?>(null) }
         var audioReported by remember { mutableStateOf(false) }
+        var playing by remember { mutableStateOf(false) }
 
         val uri = remember(
             config.host,
@@ -52,7 +53,10 @@ fun RtspPlayer(
 
             target.setStatusListener(object : RtspStatusListener {
                 override fun onRtspStatusConnecting() {
-                    target.post { onStatus("Conectando vídeo e áudio...") }
+                    target.post {
+                        playing = false
+                        onStatus("Conectando vídeo e áudio...")
+                    }
                 }
 
                 override fun onRtspStatusConnected() {
@@ -60,17 +64,24 @@ fun RtspPlayer(
                 }
 
                 override fun onRtspStatusFailedUnauthorized() {
-                    target.post { onStatus("Falha RTSP: usuário ou senha inválidos") }
+                    target.post {
+                        playing = false
+                        onStatus("Falha RTSP: usuário ou senha inválidos")
+                    }
                 }
 
                 override fun onRtspStatusFailed(message: String?) {
                     target.post {
+                        playing = false
                         onStatus("Falha RTSP: ${message ?: "erro desconhecido"}")
                     }
                 }
 
                 override fun onRtspFirstFrameRendered() {
-                    target.post { onStatus("Vídeo ao vivo") }
+                    target.post {
+                        playing = true
+                        onStatus("Vídeo ao vivo")
+                    }
                 }
 
                 override fun onRtspFrameSizeChanged(width: Int, height: Int) {
@@ -144,15 +155,18 @@ fun RtspPlayer(
                 }
             )
 
-            FilledTonalButton(
-                onClick = {
-                    view?.let { startStream(it) }
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(10.dp)
-            ) {
-                Text("▶ Reconectar")
+            // Só aparece sem imagem, no centro, para não cobrir os controles.
+            if (!playing) {
+                FilledTonalButton(
+                    onClick = {
+                        view?.let { startStream(it) }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(10.dp)
+                ) {
+                    Text("▶ Reconectar")
+                }
             }
         }
     }

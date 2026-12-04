@@ -129,6 +129,9 @@ Tela Ao vivo no estilo dos apps de câmera: vídeo de ponta a ponta com controle
 ### v0.8
 Google Drive como nuvem padrão do DVR (botão "Entrar com Google"); Cloudflare R2 continua como opção avançada.
 
+### v0.9
+Mosaico na aba Ao vivo: todas as câmeras ao mesmo tempo (IP ao vivo no stream econômico, sem som; câmeras só da nuvem, como o celular Hub, em quase ao vivo). Botão Reconectar só aparece sem imagem.
+
 ## Google Drive (v0.8) — configuração única no Google Cloud
 
 Feita uma vez pelo desenvolvedor; depois, cada usuário só toca em **Entrar com Google**.

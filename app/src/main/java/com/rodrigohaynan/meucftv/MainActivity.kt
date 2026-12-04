@@ -511,6 +511,9 @@ private fun MeuCftvApp() {
         },
         onToggleFullscreen = {
             setFullscreen(!fullscreen)
+        },
+        onMosaicChange = { on ->
+            if (on) stopLiveActivity()
         }
     )
 
