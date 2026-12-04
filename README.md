@@ -126,6 +126,22 @@ Várias câmeras (lista, seletor no Ao vivo, DVR gravando todas), busca automát
 ### v0.7.1
 Tela Ao vivo no estilo dos apps de câmera: vídeo de ponta a ponta com controles sobre a imagem (FHD/SD, som, gravar, foto, tela cheia), barra PTZ / Interfone / Nuvem / Som e controle PTZ circular. Câmera do celular com botão Salvar e lista do que falta para gravar.
 
+### v0.8
+Google Drive como nuvem padrão do DVR (botão "Entrar com Google"); Cloudflare R2 continua como opção avançada.
+
+## Google Drive (v0.8) — configuração única no Google Cloud
+
+Feita uma vez pelo desenvolvedor; depois, cada usuário só toca em **Entrar com Google**.
+
+1. Em console.cloud.google.com, crie o projeto **MeuCFTV**.
+2. **APIs e serviços > Biblioteca > Google Drive API > Ativar**.
+3. **Google Auth Platform > Começar**: nome do app MeuCFTV, e-mail de suporte, público **Externo**, e-mail de contato.
+4. **Acesso a dados > Adicionar ou remover escopos**: `.../auth/drive.file` e `.../auth/userinfo.email` (ambos não sensíveis). Salve.
+5. **Clientes > Criar cliente > Android**: pacote `com.rodrigohaynan.meucftv` e SHA-1 da assinatura fixa `95:12:93:D3:73:7C:31:95:8D:80:F2:03:61:1A:25:8E:83:8F:3C:F6`.
+6. **Público > Publicar app** (em produção). Só com escopos não sensíveis não é exigida verificação; em modo de teste, só usuários de teste entram.
+
+O app guarda os clipes em `MeuCFTV/<câmera>/` no Drive do usuário e só enxerga arquivos que ele mesmo criou. Todos os celulares devem entrar com a mesma conta Google.
+
 ## Várias câmeras e busca na rede (v0.7)
 
 - Em **Configurações > Câmeras**, toque em **Procurar na rede** com o celular no Wi‑Fi das câmeras. O app usa a descoberta ONVIF (as Yoosee respondem) e verifica a porta RTSP 554 na rede. Escolha a câmera, digite a senha NVR e salve.
