@@ -11,6 +11,10 @@ import org.json.JSONObject
  * visualizadores. Só o Hub deve ficar com [dvrEnabled] = true.
  */
 data class CloudConfig(
+    /** "drive" (Google Drive, padrão) ou "r2" (Cloudflare R2). */
+    val provider: String = PROVIDER_DRIVE,
+    /** Conta Google conectada (vazio = não conectado). */
+    val driveEmail: String = "",
     val accountId: String = "",
     val accessKeyId: String = "",
     val secretAccessKey: String = "",
@@ -23,11 +27,17 @@ data class CloudConfig(
     /** 0 = desligada, 1 = baixa, 2 = média, 3 = alta */
     val motionSensitivity: Int = 2
 ) {
-    val isConfigured: Boolean
+    val isDrive: Boolean
+        get() = provider != PROVIDER_R2
+
+    val r2Configured: Boolean
         get() = accountId.isNotBlank() &&
             accessKeyId.isNotBlank() &&
             secretAccessKey.isNotBlank() &&
             bucket.isNotBlank()
+
+    val isConfigured: Boolean
+        get() = if (isDrive) driveEmail.isNotBlank() else r2Configured
 
     val quotaBytes: Long
         get() = (quotaGb.coerceIn(0.5, 1000.0) * 1024.0 * 1024.0 * 1024.0).toLong()
@@ -46,10 +56,14 @@ data class CloudConfig(
             .toString()
 
     companion object {
+        const val PROVIDER_DRIVE = "drive"
+        const val PROVIDER_R2 = "r2"
+
         fun fromShareJson(text: String): CloudConfig? = runCatching {
             val json = JSONObject(text.trim())
             if (json.optString("app") != "MeuCFTV-nuvem") return null
             CloudConfig(
+                provider = PROVIDER_R2,
                 accountId = json.optString("accountId"),
                 accessKeyId = json.optString("accessKeyId"),
                 secretAccessKey = json.optString("secretAccessKey"),
@@ -81,6 +95,13 @@ class CloudStore(context: Context) {
     private val cipher = KeystoreCipher("meucftv_cloud_credentials")
 
     fun load(): CloudConfig = CloudConfig(
+        provider = prefs.getString("provider", null)
+            ?: if (prefs.getString("access_key_id", "").isNullOrBlank()) {
+                CloudConfig.PROVIDER_DRIVE
+            } else {
+                CloudConfig.PROVIDER_R2
+            },
+        driveEmail = prefs.getString("drive_email", "") ?: "",
         accountId = prefs.getString("account_id", "") ?: "",
         accessKeyId = prefs.getString("access_key_id", "") ?: "",
         secretAccessKey = cipher.decrypt(prefs.getString("secret_access_key", null)),
@@ -95,6 +116,8 @@ class CloudStore(context: Context) {
 
     fun save(config: CloudConfig) {
         prefs.edit()
+            .putString("provider", config.provider)
+            .putString("drive_email", config.driveEmail)
             .putString("account_id", config.accountId.trim())
             .putString("access_key_id", config.accessKeyId.trim())
             .putString("secret_access_key", cipher.encrypt(config.secretAccessKey.trim()))

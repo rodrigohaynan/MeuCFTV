@@ -7,15 +7,16 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Envia os clipes prontos de [outbox] para o Cloudflare R2, do mais antigo
- * para o mais novo, e apaga da nuvem os clipes mais antigos quando o total
- * passa do limite configurado (para ficar dentro do plano grátis).
+ * Envia os clipes prontos de [outbox] para a nuvem (Google Drive ou Cloudflare R2),
+ * do mais antigo para o mais novo, e apaga da nuvem os clipes mais antigos quando
+ * o total passa do limite configurado.
  *
  * Sem internet, os clipes ficam guardados no celular (até [LOCAL_MAX_BYTES])
  * e são enviados quando a conexão voltar.
  */
 class DvrUploader(
-    private val cloud: CloudConfig,
+    private val store: ClipStore,
+    private val quotaBytes: Long,
     private val outbox: File,
     private val onStatus: (String) -> Unit
 ) {
@@ -38,7 +39,6 @@ class DvrUploader(
     }
 
     private fun loop() {
-        val client = R2Client(cloud)
         var uploadsSinceCleanup = CLEANUP_EVERY
         var backoffMs = 5_000L
         var sent = 0
@@ -50,33 +50,33 @@ class DvrUploader(
                 val next = readyFiles().firstOrNull()
                 if (next == null) {
                     if (uploadsSinceCleanup >= CLEANUP_EVERY) {
-                        enforceQuota(client)
+                        cleanup()
                         uploadsSinceCleanup = 0
                     }
                     if (!sleep(3_000)) break
                     continue
                 }
 
-                val key = DvrKeys.keyForLocalName(next.name)
-                if (key == null) {
+                val parsed = parseLocalClipName(next.name)
+                if (parsed == null) {
                     next.delete()
                     continue
                 }
 
-                client.putFile(key, next)
+                store.upload(next, parsed.first, parsed.second)
                 next.delete()
                 sent++
                 backoffMs = 5_000L
 
                 val queue = readyFiles().size
                 onStatus(
-                    "Nuvem: ${DvrKeys.timeLabel(key)} enviado às ${clock()} • " +
+                    "Nuvem: ${DvrKeys.timeLabel(parsed.second)} enviado às ${clock()} • " +
                         "$sent enviados • fila $queue"
                 )
 
                 uploadsSinceCleanup++
                 if (uploadsSinceCleanup >= CLEANUP_EVERY) {
-                    enforceQuota(client)
+                    cleanup()
                     uploadsSinceCleanup = 0
                 }
             } catch (_: InterruptedException) {
@@ -92,32 +92,18 @@ class DvrUploader(
         }
     }
 
+    private fun cleanup() {
+        val removed = store.enforceQuota(quotaBytes)
+        if (removed > 0) {
+            onStatus("Nuvem: $removed clipes antigos apagados para respeitar o limite")
+        }
+    }
+
     private fun readyFiles(): List<File> =
         outbox.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".mp4") }
             ?.sortedBy { it.name.substringAfterLast("__").removeSuffix(".mp4") }
             ?: emptyList()
-
-    /** Apaga os clipes mais antigos da nuvem quando passa do limite. */
-    private fun enforceQuota(client: R2Client) {
-        val listing = client.list(DvrKeys.ROOT)
-        var total = listing.objects.sumOf { it.size }
-        val limit = cloud.quotaBytes
-        if (total <= limit) return
-
-        val target = (limit * 0.95).toLong()
-        var removed = 0
-        for (obj in listing.objects.sortedBy { DvrKeys.stamp(it.key) }) {
-            if (total <= target) break
-            client.delete(obj.key)
-            total -= obj.size
-            removed++
-        }
-
-        if (removed > 0) {
-            onStatus("Nuvem: $removed clipes antigos apagados para respeitar o limite")
-        }
-    }
 
     /** Evita lotar o celular se ficar muito tempo sem internet. */
     private fun trimLocal() {

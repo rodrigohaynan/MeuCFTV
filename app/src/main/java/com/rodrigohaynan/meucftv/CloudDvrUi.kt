@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.VideoView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,11 +26,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +50,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -64,6 +71,14 @@ private fun reloadDvr(context: Context) {
 }
 
 private val SENSITIVITY_LABELS = listOf("Desligada", "Baixa", "Média", "Alta")
+
+private fun loginErrorMessage(error: Exception): String =
+    if (error is ApiException && error.statusCode == 10) {
+        "O app ainda não está liberado no Google Cloud (ou o SHA-1 não confere). " +
+            "Siga o roteiro de configuração do Google Cloud."
+    } else {
+        "Falha no login Google: ${error.message ?: error.javaClass.simpleName}"
+    }
 
 /** Status do DVR (só aparece no celular que grava). */
 @Composable
@@ -116,6 +131,7 @@ fun CloudSettingsCard(
 
     var cloud by remember { mutableStateOf(store.load()) }
     var editing by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
 
     fun applyConfig(updated: CloudConfig, note: String) {
@@ -128,75 +144,172 @@ fun CloudSettingsCard(
         }
     }
 
+    fun finishDriveLogin() {
+        busy = true
+        message = "Conectando ao Google Drive..."
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { DriveAuth.email(context) }
+            }
+            busy = false
+            result
+                .onSuccess { email ->
+                    DriveClipStore.clearCache()
+                    applyConfig(
+                        cloud.copy(provider = CloudConfig.PROVIDER_DRIVE, driveEmail = email),
+                        "✓ Conectado ao Google Drive: $email"
+                    )
+                }
+                .onFailure {
+                    message = "Falha ao conectar: ${it.message ?: it.javaClass.simpleName}"
+                }
+        }
+    }
+
+    val authLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val authorized = runCatching {
+            Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(result.data)
+        }
+        if (authorized.isSuccess) {
+            finishDriveLogin()
+        } else {
+            busy = false
+            message = "Login do Google cancelado"
+        }
+    }
+
+    fun signIn() {
+        busy = true
+        message = "Abrindo o login do Google..."
+        Identity.getAuthorizationClient(context)
+            .authorize(DriveAuth.request())
+            .addOnSuccessListener { auth ->
+                val pending = auth.pendingIntent
+                if (auth.hasResolution() && pending != null) {
+                    authLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+                } else {
+                    finishDriveLogin()
+                }
+            }
+            .addOnFailureListener { error ->
+                busy = false
+                message = loginErrorMessage(error)
+            }
+    }
+
+    fun signOut() {
+        val email = cloud.driveEmail
+        busy = true
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { DriveAuth.revoke(context, email) } }
+            busy = false
+            DriveClipStore.clearCache()
+            applyConfig(cloud.copy(driveEmail = ""), "Conta Google desconectada")
+        }
+    }
+
+    fun testConnection() {
+        busy = true
+        message = "Testando conexão..."
+        val current = cloud
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { ClipStores.create(context, current).describe() }
+            }
+            busy = false
+            message = result.fold(
+                onSuccess = { it },
+                onFailure = { "Falha: ${it.message ?: it.javaClass.simpleName}" }
+            )
+        }
+    }
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("DVR na nuvem", style = MaterialTheme.typography.titleMedium)
-
+            Text("Nuvem do DVR", style = MaterialTheme.typography.titleMedium)
             Text(
-                when {
-                    !cloud.isConfigured ->
-                        "Grava a câmera 24h em clipes curtos e envia ao Cloudflare R2 " +
-                            "(grátis até 10 GB). Os outros celulares assistem de qualquer lugar."
-                    cloud.dvrEnabled ->
-                        "Este celular grava e envia os clipes enquanto o Hub estiver ligado."
-                    else ->
-                        "Este celular só assiste às gravações (não grava)."
-                },
+                "Onde guardar as gravações das câmeras:",
                 style = MaterialTheme.typography.bodySmall
             )
 
-            if (cloud.isConfigured && cloud.dvrEnabled && !editing) {
-                Text(
-                    "Áudio: ${if (cloud.recordAudio) "gravando" else "desligado"} • " +
-                        "Movimento: ${SENSITIVITY_LABELS[cloud.motionSensitivity.coerceIn(0, 3)]}",
-                    style = MaterialTheme.typography.bodySmall
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (cloud.isDrive) {
+                    Button(onClick = {}) { Text("Google Drive") }
+                    OutlinedButton(
+                        onClick = {
+                            applyConfig(
+                                cloud.copy(provider = CloudConfig.PROVIDER_R2),
+                                "Usando Cloudflare R2"
+                            )
+                        }
+                    ) { Text("Cloudflare R2") }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            applyConfig(
+                                cloud.copy(provider = CloudConfig.PROVIDER_DRIVE),
+                                "Usando Google Drive"
+                            )
+                        }
+                    ) { Text("Google Drive") }
+                    Button(onClick = {}) { Text("Cloudflare R2") }
+                }
             }
 
-            if (editing) {
-                CloudSettingsForm(
-                    current = cloud,
-                    onSave = { applyConfig(it, "Configuração da nuvem salva") },
-                    onCancel = { editing = false }
-                )
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { editing = true }) {
-                        Text(if (cloud.isConfigured) "Configurar" else "Configurar nuvem")
+            if (cloud.isDrive) {
+                if (cloud.driveEmail.isBlank()) {
+                    Text(
+                        "Toque em Entrar com Google e escolha a conta. " +
+                            "Use a mesma conta em todos os celulares que vão assistir.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Button(
+                        onClick = { signIn() },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Entrar com Google")
                     }
-
-                    if (cloud.isConfigured) {
-                        OutlinedButton(
-                            onClick = {
-                                message = "Testando conexão..."
-                                val current = cloud
-                                scope.launch {
-                                    val result = withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            R2Client(current).list(DvrKeys.ROOT, "/")
-                                        }
-                                    }
-                                    message = result.fold(
-                                        onSuccess = {
-                                            "Conexão OK • ${it.prefixes.size} câmera(s) com gravações"
-                                        },
-                                        onFailure = {
-                                            "Falha: ${it.message ?: it.javaClass.simpleName}"
-                                        }
-                                    )
-                                }
-                            }
-                        ) {
+                } else {
+                    Text(
+                        "✓ Conectado: ${cloud.driveEmail}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { testConnection() }, enabled = !busy) {
                             Text("Testar")
+                        }
+                        TextButton(onClick = { signOut() }, enabled = !busy) {
+                            Text("Sair / trocar conta")
                         }
                     }
                 }
-
+                Text(
+                    "O app só acessa a pasta MeuCFTV que ele mesmo cria no seu Drive. " +
+                        "O espaço grátis (15 GB) é dividido com o Gmail e o Google Fotos.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            } else {
+                Text(
+                    if (cloud.r2Configured) {
+                        "✓ Cloudflare R2 configurado (bucket ${cloud.bucket})"
+                    } else {
+                        "Preencha Account ID, Access Key ID, Secret Access Key e bucket " +
+                            "em Opções de gravação."
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (cloud.isConfigured) {
+                    if (cloud.r2Configured) {
+                        OutlinedButton(onClick = { testConnection() }, enabled = !busy) {
+                            Text("Testar")
+                        }
                         OutlinedButton(
                             onClick = {
                                 val clipboard =
@@ -212,7 +325,6 @@ fun CloudSettingsCard(
                             Text("Copiar acesso")
                         }
                     }
-
                     OutlinedButton(
                         onClick = {
                             val clipboard =
@@ -236,6 +348,28 @@ fun CloudSettingsCard(
                     ) {
                         Text("Colar acesso")
                     }
+                }
+            }
+
+            HorizontalDivider()
+
+            if (editing) {
+                CloudSettingsForm(
+                    current = cloud,
+                    onSave = { applyConfig(it, "Opções salvas") },
+                    onCancel = { editing = false }
+                )
+            } else {
+                Text("Gravação", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Gravar neste celular: ${if (cloud.dvrEnabled) "sim" else "não"} • " +
+                        "Áudio: ${if (cloud.recordAudio) "sim" else "não"} • " +
+                        "Movimento: ${SENSITIVITY_LABELS[cloud.motionSensitivity.coerceIn(0, 3)]} • " +
+                        "Limite: ${formatGb(cloud.quotaGb)} GB • Clipes de ${cloud.segmentSeconds}s",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedButton(onClick = { editing = true }) {
+                    Text("Opções de gravação")
                 }
             }
 
@@ -271,38 +405,53 @@ private fun CloudSettingsForm(
     var sensitivity by remember { mutableStateOf(current.motionSensitivity.coerceIn(0, 3)) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = accountId,
-            onValueChange = { accountId = it },
-            label = { Text("Account ID do Cloudflare") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
+        if (!current.isDrive) {
+            Text("Cloudflare R2", style = MaterialTheme.typography.titleSmall)
 
-        OutlinedTextField(
-            value = accessKeyId,
-            onValueChange = { accessKeyId = it },
-            label = { Text("Access Key ID (token R2)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
+            OutlinedTextField(
+                value = accountId,
+                onValueChange = { accountId = it },
+                label = { Text("Account ID (ou a URL do endpoint)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
 
-        OutlinedTextField(
-            value = secret,
-            onValueChange = { secret = it },
-            label = { Text("Secret Access Key") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth()
-        )
+            OutlinedTextField(
+                value = accessKeyId,
+                onValueChange = { accessKeyId = it },
+                label = { Text("Access Key ID (código do token)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
 
-        OutlinedTextField(
-            value = bucket,
-            onValueChange = { bucket = it },
-            label = { Text("Nome do bucket") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
+            OutlinedTextField(
+                value = secret,
+                onValueChange = { secret = it },
+                label = { Text("Secret Access Key") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = bucket,
+                onValueChange = { bucket = it },
+                label = { Text("Nome do bucket") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (accessKeyId.contains("cloudflarestorage.com")) {
+                Text(
+                    "Atenção: a Access Key ID é o código que aparece ao criar o token, " +
+                        "não o endereço .cloudflarestorage.com.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+
+        Text("Gravação", style = MaterialTheme.typography.titleSmall)
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
@@ -369,7 +518,7 @@ private fun CloudSettingsForm(
             Button(
                 onClick = {
                     onSave(
-                        CloudConfig(
+                        current.copy(
                             accountId = accountId.trim(),
                             accessKeyId = accessKeyId.trim(),
                             secretAccessKey = secret.trim(),
@@ -436,10 +585,10 @@ fun RecordingsScreen(
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Nuvem não configurada", style = MaterialTheme.typography.titleMedium)
+                    Text("Nuvem não conectada", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Configure o Cloudflare R2 ou toque em Colar acesso " +
-                            "com o acesso copiado do celular de casa.",
+                        "Em Configurações > Nuvem do DVR, toque em Entrar com Google " +
+                            "usando a mesma conta do celular de casa.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Button(onClick = onOpenSettings) { Text("Abrir Configurações") }
@@ -457,52 +606,48 @@ private fun CloudRecordingsCard(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val client = remember { R2Client(cloud) }
+    val store = remember { ClipStores.create(context, cloud) }
     val holder = remember { VideoHolder() }
 
     var cameras by remember { mutableStateOf<List<String>>(emptyList()) }
     var camera by remember { mutableStateOf<String?>(null) }
     var dayOffset by remember { mutableStateOf(0) }
-    var clips by remember { mutableStateOf<List<String>>(emptyList()) }
+    var clips by remember { mutableStateOf<List<ClipRef>>(emptyList()) }
     var hour by remember { mutableStateOf<Int?>(null) }
-    var playing by remember { mutableStateOf<String?>(null) }
+    var playing by remember { mutableStateOf<ClipRef?>(null) }
     var live by remember { mutableStateOf(false) }
     var motionOnly by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf("") }
     var refreshTick by remember { mutableStateOf(0) }
 
-    fun visibleClips(): List<String> =
-        if (motionOnly) clips.filter { DvrKeys.isMotion(it) } else clips
+    fun visibleClips(): List<ClipRef> =
+        if (motionOnly) clips.filter { DvrKeys.isMotion(it.stamp) } else clips
 
-    suspend fun loadClips(slug: String, day: String): List<String> =
-        withContext(Dispatchers.IO) {
-            client.list(DvrKeys.dayPrefix(slug, day))
-                .objects
-                .map { it.key }
-                .filter { it.endsWith(".mp4") }
-                .sortedBy { DvrKeys.stamp(it) }
-        }
+    suspend fun loadClips(slug: String, day: String): List<ClipRef> =
+        withContext(Dispatchers.IO) { store.listClips(slug, day) }
 
-    fun play(key: String) {
-        playing = key
+    fun play(clip: ClipRef) {
+        playing = clip
         scope.launch {
-            val url = withContext(Dispatchers.IO) {
-                runCatching { client.presignGet(key) }.getOrNull()
+            val source = withContext(Dispatchers.IO) {
+                runCatching { store.playback(clip) }
             }
-            if (url == null) {
-                info = "Não foi possível abrir o clipe"
-                return@launch
-            }
-            info = "Reproduzindo ${DvrKeys.timeLabel(key)}" +
-                (if (DvrKeys.isMotion(key)) " • movimento" else "") +
-                (if (live) " • quase ao vivo" else "")
-            holder.view?.setVideoURI(Uri.parse(url))
-            holder.view?.start()
+            source
+                .onSuccess { playback ->
+                    info = "Reproduzindo ${DvrKeys.timeLabel(clip.stamp)}" +
+                        (if (DvrKeys.isMotion(clip.stamp)) " • movimento" else "") +
+                        (if (live) " • quase ao vivo" else "")
+                    holder.view?.setVideoURI(Uri.parse(playback.url), playback.headers)
+                    holder.view?.start()
+                }
+                .onFailure {
+                    info = "Não foi possível abrir o clipe: ${it.message ?: "erro"}"
+                }
         }
     }
 
-    fun followLive(afterKey: String?) {
+    fun followLive(after: ClipRef?) {
         scope.launch {
             repeat(60) {
                 if (!live) return@launch
@@ -514,16 +659,16 @@ private fun CloudRecordingsCard(
                     clips = latest
                 }
 
-                val next = if (afterKey == null) {
+                val next = if (after == null) {
                     latest.lastOrNull()
                 } else {
-                    val newer = latest.filter { DvrKeys.stamp(it) > DvrKeys.stamp(afterKey) }
+                    val newer = latest.filter { it.stamp > after.stamp }
                     // Se ficou muito para trás, pula para o mais recente.
                     if (newer.size > 2) newer.last() else newer.firstOrNull()
                 }
 
                 if (next != null) {
-                    hour = DvrKeys.hour(next)
+                    hour = DvrKeys.hour(next.stamp)
                     play(next)
                     return@launch
                 }
@@ -543,26 +688,24 @@ private fun CloudRecordingsCard(
             return
         }
         val list = visibleClips()
-        val index = list.indexOf(current)
+        val index = list.indexOfFirst { it.id == current.id }
         if (index >= 0 && index + 1 < list.size) {
             val next = list[index + 1]
-            hour = DvrKeys.hour(next)
+            hour = DvrKeys.hour(next.stamp)
             play(next)
         } else {
             info = if (motionOnly) "Fim dos clipes com movimento deste dia" else "Fim das gravações deste dia"
         }
     }
 
-    fun runClipAction(label: String, action: (String, String) -> Any?) {
-        val key = playing ?: return
-        val slug = camera ?: "camera"
+    fun runClipAction(label: String, action: (PlaybackSource, String) -> Any?) {
+        val clip = playing ?: return
         busy = true
         info = "$label..."
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val url = client.presignGet(key)
-                    action(url, ClipActions.displayName(key, slug))
+                    action(store.playback(clip), ClipActions.displayName(clip.stamp, clip.camera))
                 }
             }
             busy = false
@@ -584,13 +727,7 @@ private fun CloudRecordingsCard(
 
     LaunchedEffect(refreshTick) {
         val result = withContext(Dispatchers.IO) {
-            runCatching {
-                client.list(DvrKeys.ROOT, "/")
-                    .prefixes
-                    .map { it.removePrefix(DvrKeys.ROOT).trim('/') }
-                    .filter { it.isNotBlank() }
-                    .sorted()
-            }
+            runCatching { store.listCameras() }
         }
         result
             .onSuccess { list ->
@@ -613,7 +750,7 @@ private fun CloudRecordingsCard(
         runCatching { loadClips(slug, dayString(dayOffset)) }
             .onSuccess { list ->
                 clips = list
-                hour = list.lastOrNull()?.let { DvrKeys.hour(it) }
+                hour = list.lastOrNull()?.let { DvrKeys.hour(it.stamp) }
                 if (list.isEmpty()) {
                     info = "Sem clipes em ${dayLabel(dayOffset).lowercase(Locale("pt", "BR"))}"
                 }
@@ -700,7 +837,7 @@ private fun CloudRecordingsCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    playing?.let { "Clipe ${DvrKeys.timeLabel(it)}" } ?: "Nenhum clipe aberto",
+                    playing?.let { "Clipe ${DvrKeys.timeLabel(it.stamp)}" } ?: "Nenhum clipe aberto",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -723,8 +860,8 @@ private fun CloudRecordingsCard(
                 OutlinedButton(
                     enabled = !busy,
                     onClick = {
-                        runClipAction("Salvando na galeria") { url, name ->
-                            ClipActions.saveToGallery(context, url, name)
+                        runClipAction("Salvando na galeria") { source, name ->
+                            ClipActions.saveToGallery(context, source, name)
                         }
                     }
                 ) {
@@ -734,8 +871,8 @@ private fun CloudRecordingsCard(
                 OutlinedButton(
                     enabled = !busy,
                     onClick = {
-                        runClipAction("Preparando para compartilhar") { url, name ->
-                            ClipActions.prepareShare(context, url, name)
+                        runClipAction("Preparando para compartilhar") { source, name ->
+                            ClipActions.prepareShare(context, source, name)
                         }
                     }
                 ) {
@@ -786,7 +923,7 @@ private fun CloudRecordingsCard(
                     }
                 }
 
-                val motionCount = clips.count { DvrKeys.isMotion(it) }
+                val motionCount = clips.count { DvrKeys.isMotion(it.stamp) }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -808,7 +945,7 @@ private fun CloudRecordingsCard(
                 }
 
                 val shown = visibleClips()
-                val byHour = shown.groupBy { DvrKeys.hour(it) }
+                val byHour = shown.groupBy { DvrKeys.hour(it.stamp) }
 
                 if (byHour.isEmpty()) {
                     Text(
@@ -824,7 +961,7 @@ private fun CloudRecordingsCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         byHour.keys.sorted().forEach { h ->
-                            val moves = byHour[h].orEmpty().count { DvrKeys.isMotion(it) }
+                            val moves = byHour[h].orEmpty().count { DvrKeys.isMotion(it.stamp) }
                             val label = String.format(Locale.US, "%02dh", h) +
                                 if (moves > 0 && !motionOnly) " •$moves" else ""
                             if (h == selectedHour) {
@@ -848,16 +985,16 @@ private fun CloudRecordingsCard(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            rowClips.forEach { clipKey ->
-                                val isMotion = DvrKeys.isMotion(clipKey)
-                                val label = (if (isMotion) "● " else "") + DvrKeys.timeLabel(clipKey)
+                            rowClips.forEach { clip ->
+                                val isMotion = DvrKeys.isMotion(clip.stamp)
+                                val label = (if (isMotion) "● " else "") + DvrKeys.timeLabel(clip.stamp)
                                 val onClick = {
                                     live = false
-                                    play(clipKey)
+                                    play(clip)
                                 }
                                 val padding = PaddingValues(horizontal = 4.dp)
                                 when {
-                                    clipKey == playing -> Button(
+                                    clip.id == playing?.id -> Button(
                                         onClick = onClick,
                                         contentPadding = padding,
                                         modifier = Modifier.weight(1f)

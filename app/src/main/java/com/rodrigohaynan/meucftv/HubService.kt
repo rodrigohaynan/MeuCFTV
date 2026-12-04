@@ -215,7 +215,7 @@ class HubService : Service() {
 
         if (!cloud.isConfigured) {
             DvrStatus.recorder =
-                "DVR: configure a nuvem (R2) primeiro"
+                "DVR: conecte a nuvem (Google Drive ou R2) primeiro"
             DvrStatus.uploader = ""
             return
         }
@@ -243,7 +243,8 @@ class HubService : Service() {
         }
 
         dvrUploader = DvrUploader(
-            cloud,
+            ClipStores.create(this, cloud),
+            cloud.quotaBytes,
             outbox
         ) {
             DvrStatus.uploader = it

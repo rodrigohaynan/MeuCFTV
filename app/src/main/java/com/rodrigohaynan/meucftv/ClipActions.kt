@@ -16,13 +16,17 @@ import java.net.URL
 /** Baixar clipes da nuvem para a galeria e compartilhar (WhatsApp etc.). */
 object ClipActions {
 
-    fun displayName(key: String, camera: String): String {
-        val stamp = DvrKeys.stamp(key).removeSuffix(DvrKeys.MOTION_SUFFIX)
+    fun displayName(stampOrKey: String, camera: String): String {
+        val stamp = DvrKeys.stamp(stampOrKey).removeSuffix(DvrKeys.MOTION_SUFFIX)
         return "MeuCFTV_${camera}_$stamp.mp4"
     }
 
     /** Salva em Filmes/MeuCFTV. Retorna a mensagem para o usuário. */
-    fun saveToGallery(context: Context, url: String, name: String): String {
+    fun saveToGallery(
+        context: Context,
+        source: PlaybackSource,
+        name: String
+    ): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val values = ContentValues().apply {
@@ -36,7 +40,7 @@ object ClipActions {
                 ?: throw IOException("A galeria recusou o arquivo")
 
             try {
-                resolver.openOutputStream(uri)?.use { output -> download(url, output) }
+                resolver.openOutputStream(uri)?.use { output -> download(source, output) }
                     ?: throw IOException("Não foi possível gravar na galeria")
                 values.clear()
                 values.put(MediaStore.MediaColumns.IS_PENDING, 0)
@@ -52,18 +56,18 @@ object ClipActions {
         val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "MeuCFTV")
         dir.mkdirs()
         val file = File(dir, name)
-        file.outputStream().use { output -> download(url, output) }
+        file.outputStream().use { output -> download(source, output) }
         return "Clipe salvo em ${file.absolutePath}"
     }
 
     /** Baixa para o cache e devolve o menu de compartilhar do Android. */
-    fun prepareShare(context: Context, url: String, name: String): Intent {
+    fun prepareShare(context: Context, source: PlaybackSource, name: String): Intent {
         val dir = File(context.cacheDir, "clips")
         dir.mkdirs()
         dir.listFiles()?.forEach { runCatching { it.delete() } }
 
         val file = File(dir, name)
-        file.outputStream().use { output -> download(url, output) }
+        file.outputStream().use { output -> download(source, output) }
 
         val uri = FileProvider.getUriForFile(
             context,
@@ -80,8 +84,9 @@ object ClipActions {
         return Intent.createChooser(send, "Compartilhar clipe")
     }
 
-    private fun download(url: String, output: OutputStream) {
-        val connection = URL(url).openConnection() as HttpURLConnection
+    private fun download(source: PlaybackSource, output: OutputStream) {
+        val connection = URL(source.url).openConnection() as HttpURLConnection
+        source.headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
         connection.connectTimeout = 15_000
         connection.readTimeout = 60_000
         try {
