@@ -87,6 +87,11 @@ object PhoneLiveServer {
     @Volatile private var sps: ByteArray? = null
     @Volatile private var pps: ByteArray? = null
 
+    // Áudio do microfone (AAC-LC), quando "Gravar o som do microfone" está ligado.
+    @Volatile private var audioConfig: ByteArray? = null
+    @Volatile private var audioRate = 16_000
+    @Volatile private var audioChannels = 1
+
     private val clients = CopyOnWriteArrayList<Client>()
     private val ssrc = Random.nextInt()
 
@@ -130,6 +135,25 @@ object PhoneLiveServer {
         pps = stripStartCode(ppsNal)
     }
 
+    fun setAudioConfig(config: ByteArray, sampleRate: Int, channels: Int) {
+        audioRate = sampleRate
+        audioChannels = channels
+        audioConfig = config
+    }
+
+    fun clearAudio() {
+        audioConfig = null
+    }
+
+    /** Quadro AAC cru (sem ADTS) do codificador do microfone. */
+    fun onAudio(frame: ByteArray, ptsUs: Long) {
+        if (clients.isEmpty() || frame.isEmpty() || frame.size > 8_000) return
+        val timestamp = ptsUs * audioRate / 1_000_000L
+        for (client in clients) {
+            if (client.playing) client.offerAudio(frame, timestamp)
+        }
+    }
+
     /** Quadro H.264 do codificador (Annex-B). */
     fun onFrame(annexB: ByteArray, ptsUs: Long, key: Boolean) {
         if (clients.isEmpty()) return
@@ -161,6 +185,10 @@ object PhoneLiveServer {
         private val queue = LinkedBlockingQueue<ByteArray>(600)
         private var waitingKey = true
         private var sequence = Random.nextInt(0, 65_535)
+        private var audioSequence = Random.nextInt(0, 65_535)
+        private val audioSsrc = Random.nextInt()
+        @Volatile private var videoChannel = 0
+        @Volatile private var audioChannel = -1
         private val sessionId = Random.nextLong(10_000_000L, 99_999_999L).toString()
 
         fun handle() {
@@ -261,8 +289,11 @@ object PhoneLiveServer {
                         reply(cseq, "461 Unsupported Transport", emptyList())
                         return
                     }
-                    val interleaved = Regex("interleaved=(\\d+)-(\\d+)")
-                        .find(transport)?.value ?: "interleaved=0-1"
+                    val isAudio = url.contains("trackID=1")
+                    val match = Regex("interleaved=(\\d+)-(\\d+)").find(transport)
+                    val channel = match?.groupValues?.get(1)?.toIntOrNull() ?: if (isAudio) 2 else 0
+                    val interleaved = match?.value ?: "interleaved=$channel-${channel + 1}"
+                    if (isAudio) audioChannel = channel else videoChannel = channel
                     reply(
                         cseq,
                         "200 OK",
@@ -338,6 +369,7 @@ object PhoneLiveServer {
                 packetize(nal, index == frame.lastIndex, timestamp, packets)
             }
 
+
             if (queue.remainingCapacity() < packets.size) {
                 // Rede lenta: descarta e espera o próximo quadro-chave.
                 queue.clear()
@@ -345,6 +377,22 @@ object PhoneLiveServer {
                 return
             }
             packets.forEach { queue.offer(it) }
+        }
+
+        /** AAC em RTP (RFC 3640, AAC-hbr): 1 quadro por pacote. */
+        fun offerAudio(frame: ByteArray, timestamp: Long) {
+            val channel = audioChannel
+            if (closed || channel < 0 || waitingKey) return
+            val payload = ByteArray(4 + frame.size)
+            payload[0] = 0
+            payload[1] = 16 // 16 bits de AU-header
+            payload[2] = (frame.size shr 5).toByte()
+            payload[3] = ((frame.size and 0x1F) shl 3).toByte()
+            System.arraycopy(frame, 0, payload, 4, frame.size)
+            val seq = audioSequence
+            audioSequence = (audioSequence + 1) and 0xFFFF
+            val packet = rawRtp(payload, channel, 97, true, timestamp, seq, audioSsrc)
+            if (queue.remainingCapacity() > 0) queue.offer(packet)
         }
 
         private fun packetize(nal: ByteArray, lastOfFrame: Boolean, timestamp: Long, out: MutableList<ByteArray>) {
@@ -384,28 +432,42 @@ object PhoneLiveServer {
             timestamp: Long
         ): ByteArray {
             val prefixSize = prefix?.size ?: 0
-            val rtpSize = 12 + prefixSize + length
+            val payload = ByteArray(prefixSize + length)
+            if (prefix != null) System.arraycopy(prefix, 0, payload, 0, prefixSize)
+            System.arraycopy(data, offset, payload, prefixSize, length)
+            val seq = sequence
+            sequence = (sequence + 1) and 0xFFFF
+            return rawRtp(payload, videoChannel, 96, marker, timestamp, seq, ssrc)
+        }
+
+        private fun rawRtp(
+            payload: ByteArray,
+            channel: Int,
+            payloadType: Int,
+            marker: Boolean,
+            timestamp: Long,
+            seq: Int,
+            source: Int
+        ): ByteArray {
+            val rtpSize = 12 + payload.size
             val packet = ByteArray(4 + rtpSize)
             packet[0] = '$'.code.toByte()
-            packet[1] = 0
+            packet[1] = channel.toByte()
             packet[2] = (rtpSize shr 8).toByte()
             packet[3] = (rtpSize and 0xFF).toByte()
             packet[4] = 0x80.toByte()
-            packet[5] = ((if (marker) 0x80 else 0) or 96).toByte()
-            val seq = sequence
-            sequence = (sequence + 1) and 0xFFFF
+            packet[5] = ((if (marker) 0x80 else 0) or payloadType).toByte()
             packet[6] = (seq shr 8).toByte()
             packet[7] = (seq and 0xFF).toByte()
             packet[8] = (timestamp shr 24).toByte()
             packet[9] = (timestamp shr 16).toByte()
             packet[10] = (timestamp shr 8).toByte()
             packet[11] = timestamp.toByte()
-            packet[12] = (ssrc shr 24).toByte()
-            packet[13] = (ssrc shr 16).toByte()
-            packet[14] = (ssrc shr 8).toByte()
-            packet[15] = ssrc.toByte()
-            if (prefix != null) System.arraycopy(prefix, 0, packet, 16, prefixSize)
-            System.arraycopy(data, offset, packet, 16 + prefixSize, length)
+            packet[12] = (source shr 24).toByte()
+            packet[13] = (source shr 16).toByte()
+            packet[14] = (source shr 8).toByte()
+            packet[15] = source.toByte()
+            System.arraycopy(payload, 0, packet, 16, payload.size)
             return packet
         }
 
@@ -456,7 +518,18 @@ object PhoneLiveServer {
             "a=rtpmap:96 H264/90000\r\n" +
             "a=fmtp:96 packetization-mode=1;profile-level-id=$profile;" +
             "sprop-parameter-sets=$spsB64,$ppsB64\r\n" +
-            "a=control:trackID=0\r\n"
+            "a=control:trackID=0\r\n" +
+            audioSdp()
+    }
+
+    private fun audioSdp(): String {
+        val config = audioConfig ?: return ""
+        val hex = config.joinToString("") { String.format(Locale.US, "%02X", it.toInt() and 0xFF) }
+        return "m=audio 0 RTP/AVP 97\r\n" +
+            "a=rtpmap:97 mpeg4-generic/$audioRate/$audioChannels\r\n" +
+            "a=fmtp:97 streamtype=5;profile-level-id=15;mode=AAC-hbr;config=$hex;" +
+            "sizelength=13;indexlength=3;indexdeltalength=3\r\n" +
+            "a=control:trackID=1\r\n"
     }
 
     private fun readHead(input: InputStream, first: Int): String? {

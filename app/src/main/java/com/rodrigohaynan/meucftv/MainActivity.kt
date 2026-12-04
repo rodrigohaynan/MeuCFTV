@@ -384,6 +384,8 @@ private fun MeuCftvApp() {
         setFullscreen(false)
     }
 
+    var livePlaying by remember { mutableStateOf(false) }
+
     val livePlayer: @Composable (Modifier) -> Unit = { modifier ->
         RtspPlayer(
             config = liveConfig,
@@ -394,6 +396,7 @@ private fun MeuCftvApp() {
             onStatus = {
                 status = it
             },
+            onPlayingChanged = { livePlaying = it },
             modifier = modifier
         )
     }
@@ -411,7 +414,8 @@ private fun MeuCftvApp() {
         talking = talking,
         talkbackCodec = config.talkbackCodec,
         status = status,
-        isPhoneCamera = config.rtspPath == PhoneLiveServer.PATH
+        isPhoneCamera = config.rtspPath == PhoneLiveServer.PATH,
+        playing = livePlaying
     )
 
     val liveActions = LiveActions(
@@ -682,6 +686,9 @@ private fun MeuCftvApp() {
                             selectedId = selectedCameraId,
                             phoneCamera = phoneCamera,
                             onSave = { camera ->
+                                if (camera.config.rtspPath == PhoneLiveServer.PATH) {
+                                    PhoneCameraSync.undismiss(context, camera.config.password)
+                                }
                                 val wasEmpty = cameras.isEmpty()
                                 val isSelected = camera.id == selectedCameraId
                                 if (isSelected) stopLiveActivity()
@@ -695,6 +702,14 @@ private fun MeuCftvApp() {
                             onRemove = { camera ->
                                 if (camera.id == selectedCameraId) stopLiveActivity()
                                 registry.remove(camera.id)
+                                if (camera.config.rtspPath == PhoneLiveServer.PATH) {
+                                    val others = registry.list().any {
+                                        it.config.rtspPath == PhoneLiveServer.PATH &&
+                                            it.config.password == camera.config.password
+                                    }
+                                    // Removeu a última entrada deste celular: não recriar sozinha.
+                                    if (!others) PhoneCameraSync.dismiss(context, camera.config.password)
+                                }
                                 refreshCameras()
                                 status = "Câmera ${camera.config.name} removida"
                                 reloadHubDvr()

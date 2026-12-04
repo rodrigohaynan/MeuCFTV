@@ -165,11 +165,13 @@ class PhoneCameraRecorder(
             encoder = codec
             inputSurface = surface
 
-            if (segmentWriter != null && settings.recordAudio && cloud.recordAudio) {
+            // O microfone vai para o ao vivo sempre que "Gravar o som" está ligado;
+            // nos clipes só entra se a nuvem também estiver com áudio ligado.
+            if (settings.recordAudio) {
                 if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
-                    startAudio(segmentWriter)
+                    startAudio(segmentWriter?.takeIf { cloud.recordAudio })
                 } else {
-                    onStatus("sem permissão do microfone: gravando só vídeo")
+                    onStatus("sem permissão do microfone: só vídeo")
                 }
             }
 
@@ -296,7 +298,7 @@ class PhoneCameraRecorder(
     // ---------- Microfone ----------
 
     @SuppressLint("MissingPermission")
-    private fun startAudio(segmentWriter: SegmentWriter) {
+    private fun startAudio(segmentWriter: SegmentWriter?) {
         try {
             val minBuffer = AudioRecord.getMinBufferSize(
                 AUDIO_RATE,
@@ -339,7 +341,8 @@ class PhoneCameraRecorder(
             track.sampleRateHz = AUDIO_RATE
             track.channels = 1
             track.config = SegmentWriter.makeAacCsd(AUDIO_RATE, 1)
-            segmentWriter.configureAudio(track, true)
+            segmentWriter?.configureAudio(track, true)
+            PhoneLiveServer.setAudioConfig(SegmentWriter.makeAacCsd(AUDIO_RATE, 1), AUDIO_RATE, 1)
 
             audioRunning = true
             audioThread = Thread(
@@ -351,7 +354,7 @@ class PhoneCameraRecorder(
         }
     }
 
-    private fun audioLoop(record: AudioRecord, aac: MediaCodec, segmentWriter: SegmentWriter) {
+    private fun audioLoop(record: AudioRecord, aac: MediaCodec, segmentWriter: SegmentWriter?) {
         val pcm = ByteArray(2_048)
         val info = MediaCodec.BufferInfo()
         var ptsUs = 0L
@@ -386,7 +389,8 @@ class PhoneCameraRecorder(
                             val frame = ByteArray(info.size)
                             output.position(info.offset)
                             output.get(frame, 0, info.size)
-                            segmentWriter.onAudio(frame, 0, frame.size)
+                            segmentWriter?.onAudio(frame, 0, frame.size)
+                            PhoneLiveServer.onAudio(frame, info.presentationTimeUs)
                         }
                     }
                     aac.releaseOutputBuffer(outputIndex, false)
@@ -395,6 +399,7 @@ class PhoneCameraRecorder(
         } catch (error: Exception) {
             onStatus("microfone parou (${error.message ?: "?"})")
         } finally {
+            PhoneLiveServer.clearAudio()
             runCatching { record.stop() }
             runCatching { record.release() }
             runCatching { aac.stop() }

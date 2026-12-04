@@ -27,7 +27,8 @@ fun RtspPlayer(
     controller: CameraStreamController,
     onAudioDetected: () -> Unit,
     onStatus: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPlayingChanged: (Boolean) -> Unit = {}
 ) {
     key(
         config.host,
@@ -39,6 +40,7 @@ fun RtspPlayer(
         var view by remember { mutableStateOf<RtspSurfaceView?>(null) }
         var audioReported by remember { mutableStateOf(false) }
         var playing by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
 
         val uri = remember(
             config.host,
@@ -55,6 +57,8 @@ fun RtspPlayer(
                 override fun onRtspStatusConnecting() {
                     target.post {
                         playing = false
+                        failed = false
+                        onPlayingChanged(false)
                         onStatus("Conectando vídeo e áudio...")
                     }
                 }
@@ -66,6 +70,8 @@ fun RtspPlayer(
                 override fun onRtspStatusFailedUnauthorized() {
                     target.post {
                         playing = false
+                        failed = true
+                        onPlayingChanged(false)
                         onStatus("Falha RTSP: usuário ou senha inválidos")
                     }
                 }
@@ -73,6 +79,8 @@ fun RtspPlayer(
                 override fun onRtspStatusFailed(message: String?) {
                     target.post {
                         playing = false
+                        failed = true
+                        onPlayingChanged(false)
                         onStatus(friendlyRtspError(message, config))
                     }
                 }
@@ -80,6 +88,8 @@ fun RtspPlayer(
                 override fun onRtspFirstFrameRendered() {
                     target.post {
                         playing = true
+                        failed = false
+                        onPlayingChanged(true)
                         onStatus("Vídeo ao vivo")
                     }
                 }
@@ -155,8 +165,15 @@ fun RtspPlayer(
                 }
             )
 
-            // Só aparece sem imagem, no centro, para não cobrir os controles.
-            if (!playing) {
+            // Enquanto conecta mostra só um aviso; o botão aparece se falhar.
+            if (!playing && !failed) {
+                Text(
+                    "Conectando...",
+                    color = androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
+            if (failed) {
                 FilledTonalButton(
                     onClick = {
                         view?.let { startStream(it) }

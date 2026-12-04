@@ -58,6 +58,10 @@ object HubNetworkInfo {
                     address.hostAddress
                         ?: continue
 
+                // Dados móveis (rmnet/ccmni, 192.0.0.x da operadora) não servem
+                // para outro celular achar este: mostram um IP que não abre.
+                if (isMobileData(name, host)) continue
+
                 result += HubAddress(
                     interfaceName = name,
                     address = host,
@@ -89,6 +93,13 @@ object HubNetworkInfo {
                 it.isTailscale
             }
             ?.address
+
+    internal fun isMobileData(interfaceName: String, address: String): Boolean {
+        val lower = interfaceName.lowercase()
+        val mobileName = listOf("rmnet", "ccmni", "pdp", "clat", "v4-", "seth", "radio", "wwan")
+            .any { lower.startsWith(it) }
+        return mobileName || address.startsWith("192.0.0.")
+    }
 
     private fun isTailscaleAddress(
         interfaceName: String,

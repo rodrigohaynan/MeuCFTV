@@ -3,6 +3,9 @@ package com.rodrigohaynan.meucftv
 import android.net.Uri
 import android.widget.VideoView
 import androidx.compose.foundation.background
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,10 +81,24 @@ fun MosaicView(
     LaunchedEffect(cloud) {
         if (!cloud.isConfigured) return@LaunchedEffect
         val list = withContext(Dispatchers.IO) {
-            runCatching { ClipStores.create(context, cloud).listCameras() }.getOrDefault(emptyList())
+            runCatching {
+                val store = ClipStores.create(context, cloud)
+                val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                // Só mostra pastas da nuvem que receberam clipe na última hora;
+                // pastas antigas (ex.: nome velho de um celular) ficam só em Gravações.
+                store.listCameras().filter { slug ->
+                    slug !in liveSlugs && runCatching {
+                        store.listClips(slug, today).lastOrNull()
+                            ?.let { minutesSince(it.stamp) <= HIDE_AFTER_MINUTES } ?: false
+                    }.getOrDefault(false)
+                }
+            }.getOrDefault(emptyList())
         }
         cloudCameras = list
     }
+
+    // Só uma câmera com som por vez no mosaico.
+    var audioId by remember { mutableStateOf<String?>(null) }
 
     val items: List<MosaicItem> =
         liveCameras.map { MosaicItem.Live(it) } +
@@ -118,6 +135,10 @@ fun MosaicView(
                         is MosaicItem.Live -> MosaicLiveTile(
                             camera = item.camera,
                             onClick = { onOpenCamera(item.camera) },
+                            audioOn = audioId == item.camera.id,
+                            onToggleAudio = {
+                                audioId = if (audioId == item.camera.id) null else item.camera.id
+                            },
                             modifier = tileModifier
                         )
 
@@ -125,6 +146,11 @@ fun MosaicView(
                             cloud = cloud,
                             slug = item.slug,
                             onClick = onOpenRecordings,
+                            audioOn = audioId == "cloud:${item.slug}",
+                            onToggleAudio = {
+                                val id = "cloud:${item.slug}"
+                                audioId = if (audioId == id) null else id
+                            },
                             modifier = tileModifier
                         )
                     }
@@ -136,7 +162,8 @@ fun MosaicView(
         }
 
         Text(
-            "Toque numa câmera para abrir em tela grande. No mosaico as câmeras ficam sem som.",
+            "Toque numa câmera para abrir em tela grande. Use o alto-falante no canto de cada " +
+                "câmera para ouvir o som dela (uma por vez).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
@@ -161,11 +188,31 @@ private fun TileLabel(title: String, detail: String) {
     }
 }
 
-/** Câmera IP ao vivo, sem áudio, no stream econômico quando disponível. */
+/** Botão de som no canto do quadro: só um quadro toca áudio por vez. */
+@Composable
+private fun TileAudioButton(audioOn: Boolean, onToggle: () -> Unit, modifier: Modifier) {
+    Box(
+        modifier = modifier
+            .padding(6.dp)
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(
+                if (audioOn) Color(0xFF1E88E5).copy(alpha = 0.9f) else Color.Black.copy(alpha = 0.55f)
+            )
+            .clickable(onClick = onToggle),
+        contentAlignment = Alignment.Center
+    ) {
+        LineIcon(if (audioOn) LiveIcon.SPEAKER else LiveIcon.SPEAKER_OFF, Color.White, size = 18.dp)
+    }
+}
+
+/** Câmera IP ao vivo no stream econômico quando disponível; com som só se escolhida. */
 @Composable
 private fun MosaicLiveTile(
     camera: SavedCamera,
     onClick: () -> Unit,
+    audioOn: Boolean,
+    onToggleAudio: () -> Unit,
     modifier: Modifier
 ) {
     val config = camera.config
@@ -175,7 +222,7 @@ private fun MosaicLiveTile(
     var useMain by remember(config.host, config.rtspPath) { mutableStateOf(false) }
     val tilePath = if (hasSubStream && !useMain) "/onvif2" else config.rtspPath
 
-    key(config.host, config.rtspPort, tilePath, config.password) {
+    key(config.host, config.rtspPort, tilePath, config.password, audioOn) {
         var view by remember { mutableStateOf<RtspSurfaceView?>(null) }
         var live by remember { mutableStateOf(false) }
         var state by remember { mutableStateOf("Conectando...") }
@@ -227,7 +274,7 @@ private fun MosaicLiveTile(
             )
             target.start(
                 requestVideo = true,
-                requestAudio = false,
+                requestAudio = audioOn,
                 requestApplication = false
             )
         }
@@ -258,6 +305,8 @@ private fun MosaicLiveTile(
             Box(modifier = Modifier.align(Alignment.BottomStart)) {
                 TileLabel(config.name, if (live) "● ao vivo" else "")
             }
+
+            TileAudioButton(audioOn, onToggleAudio, Modifier.align(Alignment.TopEnd))
 
             if (!live) {
                 Column(
@@ -296,6 +345,7 @@ private fun MosaicLiveTile(
 
 private class TileVideoHolder {
     var view: VideoView? = null
+    var player: android.media.MediaPlayer? = null
 }
 
 /** Câmera só da nuvem (ex.: celular Hub): toca o clipe mais recente e segue. */
@@ -304,10 +354,13 @@ private fun MosaicCloudTile(
     cloud: CloudConfig,
     slug: String,
     onClick: () -> Unit,
+    audioOn: Boolean,
+    onToggleAudio: () -> Unit,
     modifier: Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val audioNow by rememberUpdatedState(audioOn)
     val store = remember { ClipStores.create(context, cloud) }
     val holder = remember { TileVideoHolder() }
     var current by remember { mutableStateOf<ClipRef?>(null) }
@@ -359,6 +412,11 @@ private fun MosaicCloudTile(
 
     LaunchedEffect(Unit) { playNext() }
 
+    LaunchedEffect(audioOn) {
+        val volume = if (audioOn) 1f else 0f
+        runCatching { holder.player?.setVolume(volume, volume) }
+    }
+
     DisposableEffect(Unit) {
         onDispose { runCatching { holder.view?.stopPlayback() } }
     }
@@ -368,7 +426,11 @@ private fun MosaicCloudTile(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 VideoView(ctx).apply {
-                    setOnPreparedListener { player -> player.setVolume(0f, 0f) }
+                    setOnPreparedListener { player ->
+                        holder.player = player
+                        val volume = if (audioNow) 1f else 0f
+                        player.setVolume(volume, volume)
+                    }
                     setOnCompletionListener { playNext() }
                     setOnErrorListener { _, _, _ ->
                         playNext()
@@ -386,6 +448,10 @@ private fun MosaicCloudTile(
             )
         }
 
+        if (state.isBlank()) {
+            TileAudioButton(audioOn, onToggleAudio, Modifier.align(Alignment.TopEnd))
+        }
+
         if (state.isNotBlank()) {
             Text(
                 state,
@@ -399,6 +465,7 @@ private fun MosaicCloudTile(
 }
 
 private const val STALE_MINUTES = 10
+private const val HIDE_AFTER_MINUTES = 60
 
 /** Minutos desde o horário do clipe ("20261204-132048"). */
 private fun minutesSince(stamp: String): Long =

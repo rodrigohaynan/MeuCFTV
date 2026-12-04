@@ -270,6 +270,7 @@ private fun BoxScope.VideoOverlay(
     muted: Boolean,
     recording: Boolean,
     fullscreen: Boolean,
+    playing: Boolean = true,
     onToggleHd: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleRecording: () -> Unit,
@@ -290,12 +291,20 @@ private fun BoxScope.VideoOverlay(
             modifier = Modifier
                 .size(8.dp)
                 .background(
-                    if (recording) Color(0xFFE53935) else Color(0xFFFF7043),
+                    when {
+                        recording -> Color(0xFFE53935)
+                        playing -> Color(0xFFFF7043)
+                        else -> Color(0xFF9E9E9E)
+                    },
                     CircleShape
                 )
         )
         Text(
-            if (recording) "REC" else "AO VIVO",
+            when {
+                recording -> "REC"
+                playing -> "AO VIVO"
+                else -> "CONECTANDO"
+            },
             color = Color.White,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold
@@ -384,7 +393,8 @@ class LiveState(
     val talking: Boolean,
     val talkbackCodec: TalkbackCodec,
     val status: String,
-    val isPhoneCamera: Boolean = false
+    val isPhoneCamera: Boolean = false,
+    val playing: Boolean = true
 )
 
 private enum class LivePanel { PTZ, TALK, SOUND }
@@ -473,6 +483,7 @@ fun LiveScreen(
                 muted = state.muted,
                 recording = state.recording,
                 fullscreen = false,
+                playing = state.playing,
                 onToggleHd = actions.onToggleHd,
                 onToggleMute = actions.onToggleMute,
                 onToggleRecording = actions.onToggleRecording,
@@ -578,6 +589,7 @@ fun FullscreenLive(
             muted = state.muted,
             recording = state.recording,
             fullscreen = true,
+            playing = state.playing,
             onToggleHd = actions.onToggleHd,
             onToggleMute = actions.onToggleMute,
             onToggleRecording = actions.onToggleRecording,

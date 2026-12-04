@@ -43,20 +43,69 @@ object PhoneCameraSync {
 
             if (info != null && info.addresses.isNotEmpty() && info.password.isNotBlank()) {
                 val host = pickReachable(info)
-                val remote = cameras.firstOrNull { it.id == REMOTE_ID }
-                val stale = remote == null ||
-                    remote.config.host != host ||
-                    remote.config.password != info.password ||
-                    cameraSlug(remote.config.name) != cameraSlug(info.name)
-                if (stale) {
-                    registry.upsert(liveCamera(REMOTE_ID, info.name, host, info.password))
-                    changed = true
+                val hubHosts = info.addresses.map { it.address }.toSet()
+
+                // Todas as entradas que são este mesmo celular Hub (cadastrada à mão,
+                // achada na busca ou criada aqui), mesmo com IP antigo.
+                val same = cameras.filter {
+                    it.id != LOCAL_ID &&
+                        it.config.rtspPath == PhoneLiveServer.PATH &&
+                        (
+                            it.id == REMOTE_ID ||
+                                it.config.password == info.password ||
+                                it.config.host in hubHosts
+                            )
+                }
+
+                if (same.isEmpty()) {
+                    // Só cria sozinha se o usuário não tiver removido esta câmera antes.
+                    if (!isDismissed(context, info.password)) {
+                        registry.upsert(liveCamera(REMOTE_ID, info.name, host, info.password))
+                        changed = true
+                    }
+                } else {
+                    // Fica uma só: a cadastrada pelo usuário tem preferência.
+                    val keep = same.firstOrNull { it.id != REMOTE_ID } ?: same.first()
+                    same.filter { it.id != keep.id }.forEach {
+                        registry.remove(it.id)
+                        changed = true
+                    }
+                    if (keep.config.host != host || keep.config.password != info.password) {
+                        registry.upsert(
+                            keep.copy(config = keep.config.copy(host = host, password = info.password))
+                        )
+                        changed = true
+                    }
                 }
             }
         }
 
         return changed
     }
+
+    private const val PREFS = "meucftv_phone_sync"
+    private const val KEY_DISMISSED = "dismissed"
+
+    private fun key(password: String) = password.hashCode().toString()
+
+    /** O usuário removeu a câmera de um celular: não recriar sozinha. */
+    fun dismiss(context: Context, password: String) {
+        if (password.isBlank()) return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val set = prefs.getStringSet(KEY_DISMISSED, emptySet()).orEmpty() + key(password)
+        prefs.edit().putStringSet(KEY_DISMISSED, set).apply()
+    }
+
+    /** Cadastrou de novo (busca ou manual): volta a sincronizar normalmente. */
+    fun undismiss(context: Context, password: String) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val set = prefs.getStringSet(KEY_DISMISSED, emptySet()).orEmpty() - key(password)
+        prefs.edit().putStringSet(KEY_DISMISSED, set).apply()
+    }
+
+    private fun isDismissed(context: Context, password: String): Boolean =
+        key(password) in context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getStringSet(KEY_DISMISSED, emptySet()).orEmpty()
 
     private fun liveCamera(id: String, name: String, host: String, password: String) =
         SavedCamera(

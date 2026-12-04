@@ -3,6 +3,17 @@
 Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
+
+## v0.14.0 — som do celular, áudio no mosaico e câmeras sem duplicar
+
+- O celular Hub agora transmite o **som do microfone** ao vivo (AAC), além do vídeo. Basta "Gravar o som do microfone" ligado nele.
+- **Mosaico**: botão de alto-falante em cada câmera; só uma toca som por vez.
+- A câmera do celular Hub não volta mais duplicada: a sincronização pela nuvem junta com a que já está cadastrada (mesmo com IP antigo) e respeita quando você remove.
+- "Mostrar no Ao vivo deste celular" liga o Hub quando ele está desligado (sem Hub a câmera do celular não transmite).
+- IPs de dados móveis (rmnet, 192.0.0.x) não aparecem mais como "Wi‑Fi".
+- Ao vivo mostra "Conectando..." em vez de "Reconectar" enquanto conecta; o selo AO VIVO só aparece com imagem.
+- Mosaico esconde pastas da nuvem sem clipe na última hora.
+
 ## v0.13.0 — diagnóstico da gravação entre celulares
 
 - O celular que só assiste (Hub desligado) pergunta ao celular Hub, pela rede, como está a gravação lá e mostra em **Gravações** o que falta (ex.: Hub sem login no Google, conta Google diferente, câmera não marcada para gravar no Hub).

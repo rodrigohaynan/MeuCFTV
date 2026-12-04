@@ -175,8 +175,14 @@ fun CamerasManagerCard(
                         "📱 ${phoneCamera.name}",
                         style = MaterialTheme.typography.titleSmall
                     )
+                    val context = LocalContext.current
+                    val cloudNow = remember(isHub) { CloudStore(context).load() }
                     Text(
-                        "Câmera deste celular • grava no DVR • ajuste no cartão abaixo",
+                        "Câmera deste celular • " + when {
+                            !isHub -> "desligada (ligue o Hub para transmitir)"
+                            cloudNow.dvrEnabled && cloudNow.isConfigured -> "ao vivo e grava na nuvem"
+                            else -> "só ao vivo (gravação desligada)"
+                        } + " • ajuste no cartão abaixo",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -498,8 +504,13 @@ fun PhoneCameraCard(
                 CheckLine(hasCamera(), "Permissão da câmera")
                 CheckLine(hubEnabled, "Hub ligado")
 
-                if (!hubEnabled && cloud.isConfigured && cloud.dvrEnabled) {
-                    Button(onClick = onStartHub) { Text("Ligar Hub agora") }
+                if (!hubEnabled) {
+                    Button(onClick = onStartHub) {
+                        Text(
+                            if (cloud.isConfigured && cloud.dvrEnabled) "Ligar Hub agora"
+                            else "Ligar Hub (ao vivo, sem gravar)"
+                        )
+                    }
                 }
 
                 if (hubEnabled && cloud.isConfigured && cloud.dvrEnabled) {
@@ -553,8 +564,17 @@ fun PhoneCameraCard(
                         "\nUsuário: ${PhoneLiveServer.USER} • Senha: ${saved.livePassword}",
                     style = MaterialTheme.typography.bodyMedium
                 )
-                OutlinedButton(onClick = { onAddLocal(saved) }) {
-                    Text("Mostrar no Ao vivo deste celular")
+                OutlinedButton(
+                    onClick = {
+                        // A câmera só transmite com o Hub ligado neste celular.
+                        if (!hubEnabled) onStartHub()
+                        onAddLocal(saved)
+                    }
+                ) {
+                    Text(
+                        if (hubEnabled) "Mostrar no Ao vivo deste celular"
+                        else "Ligar a câmera e mostrar no Ao vivo"
+                    )
                 }
             }
         }
