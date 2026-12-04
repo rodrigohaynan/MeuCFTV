@@ -1,11 +1,13 @@
 package com.rodrigohaynan.meucftv
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -39,8 +41,19 @@ class HubService : Service() {
     private var intentionalStop =
         false
 
-    private var dvrRecorder:
-        DvrRecorder? = null
+    private val dvrRecorders =
+        ArrayList<DvrRecorder>()
+
+    private var phoneRecorder:
+        PhoneCameraRecorder? = null
+
+    // A câmera/microfone do celular só podem ser ligados com o app aberto
+    // (regra do Android 11+). Fica true quando o pedido vem da tela.
+    private var cameraAllowed =
+        false
+
+    private var cameraForegroundActive =
+        false
 
     private var dvrUploader:
         DvrUploader? = null
@@ -74,12 +87,38 @@ class HubService : Service() {
         }
 
         if (
+            intent?.getBooleanExtra(EXTRA_FROM_UI, false) == true
+        ) {
+            cameraAllowed = true
+        }
+
+        if (
             intent?.action ==
             ACTION_RELOAD_DVR
         ) {
             if (running.get()) {
+                startForegroundCompat()
                 stopDvr()
                 startDvr()
+                return START_STICKY
+            }
+
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
+        if (
+            intent?.action ==
+            ACTION_ENSURE_PHONE_CAMERA
+        ) {
+            if (running.get()) {
+                if (phoneRecorder == null) {
+                    startForegroundCompat()
+                    startPhoneCamera(
+                        CloudStore(this).load(),
+                        File(filesDir, "dvr_outbox")
+                    )
+                }
                 return START_STICKY
             }
 
@@ -161,6 +200,9 @@ class HubService : Service() {
     }
 
     private fun startDvr() {
+        DvrStatus.clearCameras()
+        DvrStatus.recorder = ""
+
         val cloud =
             CloudStore(this).load()
 
@@ -178,17 +220,27 @@ class HubService : Service() {
             return
         }
 
-        val camera =
-            SecureCameraStore(this).load()
-
-        if (!camera.isConfigured) {
-            DvrStatus.recorder =
-                "DVR: configure a câmera primeiro"
-            return
-        }
-
         val outbox =
             File(filesDir, "dvr_outbox")
+
+        val cameras =
+            CameraRegistry(this)
+                .list()
+                .filter {
+                    it.recordInDvr &&
+                        it.config.isConfigured
+                }
+
+        val phoneEnabled =
+            PhoneCameraStore(this)
+                .load()
+                .enabled
+
+        if (cameras.isEmpty() && !phoneEnabled) {
+            DvrStatus.recorder =
+                "DVR: nenhuma câmera marcada para gravar"
+            return
+        }
 
         dvrUploader = DvrUploader(
             cloud,
@@ -199,23 +251,85 @@ class HubService : Service() {
             it.start()
         }
 
-        dvrRecorder = DvrRecorder(
-            camera,
+        cameras.forEach { camera ->
+            val name = camera.config.name
+            dvrRecorders += DvrRecorder(
+                camera.config,
+                cloud,
+                outbox
+            ) {
+                DvrStatus.setCamera(name, it)
+            }.also {
+                it.start()
+            }
+        }
+
+        startPhoneCamera(
             cloud,
             outbox
+        )
+    }
+
+    private fun startPhoneCamera(
+        cloud: CloudConfig,
+        outbox: File
+    ) {
+        if (phoneRecorder != null) return
+        if (!cloud.dvrEnabled || !cloud.isConfigured) return
+
+        val settings =
+            PhoneCameraStore(this).load()
+
+        if (!settings.enabled) return
+
+        val label =
+            "${settings.name} (este celular)"
+
+        if (!cameraForegroundActive) {
+            DvrStatus.setCamera(
+                label,
+                "abra o MeuCFTV neste celular para ligar a câmera"
+            )
+            return
+        }
+
+        val usedSlugs =
+            CameraRegistry(this)
+                .list()
+                .map { cameraSlug(it.config.name) }
+                .toSet()
+
+        var slug =
+            cameraSlug(settings.name)
+
+        if (slug in usedSlugs) {
+            slug = "$slug-celular"
+        }
+
+        phoneRecorder = PhoneCameraRecorder(
+            context = this,
+            settings = settings,
+            slug = slug,
+            cloud = cloud,
+            outbox = outbox
         ) {
-            DvrStatus.recorder = it
+            DvrStatus.setCamera(label, it)
         }.also {
             it.start()
         }
     }
 
     private fun stopDvr() {
-        dvrRecorder?.stop()
-        dvrRecorder = null
+        dvrRecorders.forEach { it.stop() }
+        dvrRecorders.clear()
+
+        phoneRecorder?.stop()
+        phoneRecorder = null
 
         dvrUploader?.stop()
         dvrUploader = null
+
+        DvrStatus.clearCameras()
     }
 
     private fun stopHub() {
@@ -292,20 +406,74 @@ class HubService : Service() {
             buildNotification()
 
         if (
-            Build.VERSION.SDK_INT >=
+            Build.VERSION.SDK_INT <
             Build.VERSION_CODES.Q
         ) {
             startForeground(
                 NOTIFICATION_ID,
-                notification,
-                ServiceInfo
-                    .FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            )
-        } else {
-            startForeground(
-                NOTIFICATION_ID,
                 notification
             )
+            cameraForegroundActive = true
+            return
+        }
+
+        val baseType =
+            ServiceInfo
+                .FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+
+        if (
+            Build.VERSION.SDK_INT <
+            Build.VERSION_CODES.R
+        ) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                baseType
+            )
+            cameraForegroundActive = true
+            return
+        }
+
+        val phone =
+            PhoneCameraStore(this).load()
+
+        var types = baseType
+
+        if (
+            phone.enabled &&
+            cameraAllowed &&
+            checkSelfPermission(Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            types = types or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+
+            if (
+                phone.recordAudio &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                types = types or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+        }
+
+        try {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                types
+            )
+            cameraForegroundActive =
+                (types and ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) != 0
+        } catch (error: Exception) {
+            // O Android recusou câmera/microfone (ex.: app em segundo plano).
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                baseType
+            )
+            cameraForegroundActive = false
         }
     }
 
@@ -356,7 +524,7 @@ class HubService : Service() {
         val text =
             if (remote != null) {
                 "Ativo • $remote • RTSP $RTSP_PROXY_PORT • ONVIF $ONVIF_PROXY_PORT" +
-                    (if (dvrRecorder != null) " • DVR nuvem" else "")
+                    (if (dvrRecorders.isNotEmpty() || phoneRecorder != null) " • DVR nuvem" else "")
             } else {
                 "Ativo • aguardando rede privada/Tailscale"
             }
@@ -601,6 +769,12 @@ class HubService : Service() {
 
         const val ACTION_RELOAD_DVR =
             "com.rodrigohaynan.meucftv.HUB_RELOAD_DVR"
+
+        const val ACTION_ENSURE_PHONE_CAMERA =
+            "com.rodrigohaynan.meucftv.HUB_ENSURE_PHONE_CAMERA"
+
+        const val EXTRA_FROM_UI =
+            "from_ui"
 
         const val RTSP_PROXY_PORT =
             8554

@@ -119,6 +119,23 @@ DVR na nuvem: gravação contínua no Hub, envio ao Cloudflare R2, retenção au
 ### v0.6
 App em abas (Ao vivo, Gravações, Configurações), detecção de movimento, áudio no DVR, salvar/compartilhar clipes e assinatura fixa do APK.
 
+
+### v0.7
+Várias câmeras (lista, seletor no Ao vivo, DVR gravando todas), busca automática de câmeras na rede (ONVIF + porta 554) e o próprio celular Hub como câmera fixa (Camera2 + microfone).
+
+## Várias câmeras e busca na rede (v0.7)
+
+- Em **Configurações > Câmeras**, toque em **Procurar na rede** com o celular no Wi‑Fi das câmeras. O app usa a descoberta ONVIF (as Yoosee respondem) e verifica a porta RTSP 554 na rede. Escolha a câmera, digite a senha NVR e salve.
+- A câmera escolhida em **Ao vivo** é a usada no vídeo, microfone, PTZ e no acesso remoto do Hub.
+- O DVR na nuvem grava todas as câmeras marcadas como "grava no DVR". Cada câmera vira uma pasta na nuvem, com o nome dela.
+
+## Celular Hub como câmera (v0.7)
+
+- Em **Configurações > Câmera deste celular**, ligue a opção e permita câmera e microfone. Escolha lente, qualidade (720p/480p) e rotação.
+- Grava 15 quadros por segundo em H.264 pelo codificador do aparelho, com detecção de movimento e áudio do microfone, no mesmo formato de clipes das outras câmeras.
+- O Android exige o aviso de "câmera em uso" e não deixa ligar a câmera sozinho depois de reiniciar: abra o MeuCFTV uma vez após religar o celular.
+- Deixe o celular fixo e no carregador; filmar 24h esquenta o aparelho.
+
 ## Assinatura fixa do APK
 
 Para atualizar o app sem desinstalar, o GitHub Actions assina o APK com uma chave fixa guardada em dois segredos do repositório (Settings > Secrets and variables > Actions):

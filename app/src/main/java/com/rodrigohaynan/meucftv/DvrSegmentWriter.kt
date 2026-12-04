@@ -75,6 +75,7 @@ internal class SegmentWriter(
     private val slug: String,
     private val segmentSeconds: Int,
     motionSensitivity: Int = 0,
+    private val orientationHint: Int = 0,
     private val onStatus: (String) -> Unit
 ) {
     var framesWritten = 0L
@@ -355,6 +356,9 @@ internal class SegmentWriter(
             -1
         }
 
+        if (orientationHint in listOf(90, 180, 270)) {
+            newMuxer.setOrientationHint(orientationHint)
+        }
         newMuxer.start()
 
         muxer = newMuxer

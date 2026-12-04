@@ -1,0 +1,504 @@
+package com.rodrigohaynan.meucftv
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaRecorder
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Range
+import android.util.Size
+import android.view.Surface
+import com.alexvas.rtsp.RtspClient
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+
+/**
+ * Usa a câmera do próprio celular Hub como mais uma câmera do DVR:
+ * Camera2 -> codificador H.264 do aparelho -> clipes MP4 (mesmo [SegmentWriter]
+ * das câmeras IP, com movimento) + microfone em AAC.
+ */
+class PhoneCameraRecorder(
+    private val context: Context,
+    private val settings: PhoneCameraSettings,
+    private val slug: String,
+    private val cloud: CloudConfig,
+    private val outbox: File,
+    private val onStatus: (String) -> Unit
+) {
+    private val running = AtomicBoolean(false)
+
+    private var thread: HandlerThread? = null
+    private var handler: Handler? = null
+
+    private var camera: CameraDevice? = null
+    private var session: CameraCaptureSession? = null
+    private var encoder: MediaCodec? = null
+    private var inputSurface: Surface? = null
+    private var writer: SegmentWriter? = null
+    private var restartPending = false
+
+    @Volatile
+    private var audioRunning = false
+    private var audioThread: Thread? = null
+
+    fun start() {
+        if (!running.compareAndSet(false, true)) return
+        val newThread = HandlerThread("MeuCFTV-PhoneCam").apply { start() }
+        thread = newThread
+        handler = Handler(newThread.looper).also { it.post { openPipeline() } }
+    }
+
+    fun stop() {
+        running.set(false)
+        val activeHandler = handler ?: return
+        activeHandler.removeCallbacksAndMessages(null)
+
+        val done = CountDownLatch(1)
+        activeHandler.post {
+            closePipeline()
+            done.countDown()
+        }
+        runCatching { done.await(4, TimeUnit.SECONDS) }
+
+        thread?.quitSafely()
+        thread = null
+        handler = null
+        onStatus("parada")
+    }
+
+    private fun hasPermission(permission: String): Boolean =
+        context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    @SuppressLint("MissingPermission")
+    private fun openPipeline() {
+        if (!running.get()) return
+
+        if (!hasPermission(Manifest.permission.CAMERA)) {
+            onStatus("permita o uso da câmera no app e abra o MeuCFTV")
+            return
+        }
+
+        try {
+            val manager = context.getSystemService(CameraManager::class.java)
+                ?: throw IllegalStateException("sem acesso às câmeras")
+            val cameraId = pickCamera(manager)
+                ?: throw IllegalStateException(
+                    "câmera ${if (settings.useFrontLens) "frontal" else "traseira"} não encontrada"
+                )
+            val characteristics = manager.getCameraCharacteristics(cameraId)
+            val size = pickSize(characteristics)
+
+            val segmentWriter = SegmentWriter(
+                outbox = outbox,
+                slug = slug,
+                segmentSeconds = cloud.segmentSeconds.coerceIn(10, 300),
+                motionSensitivity = cloud.motionSensitivity,
+                orientationHint = settings.rotation,
+                onStatus = { onStatus(it.removePrefix("DVR: ")) }
+            )
+            writer = segmentWriter
+
+            val format = MediaFormat.createVideoFormat(
+                MediaFormat.MIMETYPE_VIDEO_AVC,
+                size.width,
+                size.height
+            ).apply {
+                setInteger(
+                    MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+                )
+                setInteger(
+                    MediaFormat.KEY_BIT_RATE,
+                    if (settings.highQuality) 1_500_000 else 700_000
+                )
+                setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            }
+
+            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            codec.setCallback(
+                object : MediaCodec.Callback() {
+                    override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = Unit
+
+                    override fun onOutputBufferAvailable(
+                        codec: MediaCodec,
+                        index: Int,
+                        info: MediaCodec.BufferInfo
+                    ) {
+                        handleEncoded(codec, index, info)
+                    }
+
+                    override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
+                        onStatus("erro no codificador (${e.message ?: "?"})")
+                        scheduleRestart()
+                    }
+
+                    override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) = Unit
+                },
+                handler
+            )
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val surface = codec.createInputSurface()
+            codec.start()
+            encoder = codec
+            inputSurface = surface
+
+            if (settings.recordAudio && cloud.recordAudio) {
+                if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                    startAudio(segmentWriter)
+                } else {
+                    onStatus("sem permissão do microfone: gravando só vídeo")
+                }
+            }
+
+            manager.openCamera(
+                cameraId,
+                object : CameraDevice.StateCallback() {
+                    override fun onOpened(device: CameraDevice) {
+                        camera = device
+                        createSession(device, surface, characteristics)
+                    }
+
+                    override fun onDisconnected(device: CameraDevice) {
+                        runCatching { device.close() }
+                        camera = null
+                        onStatus("câmera ocupada por outro app; tentando de novo")
+                        scheduleRestart()
+                    }
+
+                    override fun onError(device: CameraDevice, error: Int) {
+                        runCatching { device.close() }
+                        camera = null
+                        onStatus("erro ao abrir a câmera ($error); tentando de novo")
+                        scheduleRestart()
+                    }
+                },
+                handler
+            )
+
+            onStatus("abrindo câmera ${size.width}x${size.height}")
+        } catch (error: SecurityException) {
+            onStatus("o Android bloqueou a câmera; abra o MeuCFTV para liberar")
+        } catch (error: Exception) {
+            onStatus("erro (${error.message ?: error.javaClass.simpleName}); tentando de novo")
+            scheduleRestart()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun createSession(
+        device: CameraDevice,
+        surface: Surface,
+        characteristics: CameraCharacteristics
+    ) {
+        try {
+            device.createCaptureSession(
+                listOf(surface),
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(captureSession: CameraCaptureSession) {
+                        if (!running.get()) {
+                            runCatching { captureSession.close() }
+                            return
+                        }
+                        session = captureSession
+                        try {
+                            val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+                            builder.addTarget(surface)
+                            builder.set(
+                                CaptureRequest.CONTROL_MODE,
+                                CameraMetadata.CONTROL_MODE_AUTO
+                            )
+                            val range = pickFpsRange(characteristics)
+                            if (range != null) {
+                                builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
+                            }
+                            captureSession.setRepeatingRequest(builder.build(), null, handler)
+                            onStatus("gravando")
+                        } catch (error: Exception) {
+                            onStatus("falha ao iniciar captura (${error.message ?: "?"})")
+                            scheduleRestart()
+                        }
+                    }
+
+                    override fun onConfigureFailed(captureSession: CameraCaptureSession) {
+                        onStatus("falha ao configurar a câmera; tentando de novo")
+                        scheduleRestart()
+                    }
+                },
+                handler
+            )
+        } catch (error: Exception) {
+            onStatus("falha ao configurar a câmera (${error.message ?: "?"})")
+            scheduleRestart()
+        }
+    }
+
+    private fun handleEncoded(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+        try {
+            val buffer = codec.getOutputBuffer(index)
+            val activeWriter = writer
+            if (buffer != null && info.size > 0 && activeWriter != null) {
+                val data = ByteArray(info.size)
+                buffer.position(info.offset)
+                buffer.get(data, 0, info.size)
+
+                if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                    val (sps, pps) = splitParameterSets(data)
+                    if (sps != null && pps != null) {
+                        val track = RtspClient.VideoTrack()
+                        track.videoCodec = RtspClient.VIDEO_CODEC_H264
+                        track.sps = sps
+                        track.pps = pps
+                        activeWriter.configure(track)
+                    }
+                } else {
+                    activeWriter.onNalUnit(data, 0, data.size, info.presentationTimeUs)
+                }
+            }
+        } catch (error: Exception) {
+            onStatus("erro ao gravar (${error.message ?: "?"})")
+        } finally {
+            runCatching { codec.releaseOutputBuffer(index, false) }
+        }
+    }
+
+    // ---------- Microfone ----------
+
+    @SuppressLint("MissingPermission")
+    private fun startAudio(segmentWriter: SegmentWriter) {
+        try {
+            val minBuffer = AudioRecord.getMinBufferSize(
+                AUDIO_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuffer <= 0) return
+
+            val record = AudioRecord(
+                MediaRecorder.AudioSource.CAMCORDER,
+                AUDIO_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                maxOf(minBuffer, 8_192)
+            )
+            if (record.state != AudioRecord.STATE_INITIALIZED) {
+                record.release()
+                onStatus("microfone indisponível: gravando só vídeo")
+                return
+            }
+
+            val aacFormat = MediaFormat.createAudioFormat(
+                MediaFormat.MIMETYPE_AUDIO_AAC,
+                AUDIO_RATE,
+                1
+            ).apply {
+                setInteger(
+                    MediaFormat.KEY_AAC_PROFILE,
+                    MediaCodecInfo.CodecProfileLevel.AACObjectLC
+                )
+                setInteger(MediaFormat.KEY_BIT_RATE, 32_000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
+            }
+            val aac = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+            aac.configure(aacFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            aac.start()
+
+            val track = RtspClient.AudioTrack()
+            track.audioCodec = RtspClient.AUDIO_CODEC_AAC
+            track.sampleRateHz = AUDIO_RATE
+            track.channels = 1
+            track.config = SegmentWriter.makeAacCsd(AUDIO_RATE, 1)
+            segmentWriter.configureAudio(track, true)
+
+            audioRunning = true
+            audioThread = Thread(
+                { audioLoop(record, aac, segmentWriter) },
+                "MeuCFTV-PhoneMic"
+            ).apply { start() }
+        } catch (error: Exception) {
+            onStatus("microfone indisponível (${error.message ?: "?"}): gravando só vídeo")
+        }
+    }
+
+    private fun audioLoop(record: AudioRecord, aac: MediaCodec, segmentWriter: SegmentWriter) {
+        val pcm = ByteArray(2_048)
+        val info = MediaCodec.BufferInfo()
+        var ptsUs = 0L
+
+        try {
+            record.startRecording()
+            while (audioRunning) {
+                val read = record.read(pcm, 0, pcm.size)
+                if (read <= 0) continue
+
+                val inputIndex = aac.dequeueInputBuffer(10_000L)
+                if (inputIndex >= 0) {
+                    val input = aac.getInputBuffer(inputIndex)
+                    if (input != null) {
+                        input.clear()
+                        val count = minOf(read, input.remaining())
+                        input.put(pcm, 0, count)
+                        aac.queueInputBuffer(inputIndex, 0, count, ptsUs, 0)
+                        ptsUs += (count / 2) * 1_000_000L / AUDIO_RATE
+                    }
+                }
+
+                while (true) {
+                    val outputIndex = aac.dequeueOutputBuffer(info, 0L)
+                    if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) continue
+                    if (outputIndex < 0) break
+
+                    val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                    if (!isConfig && info.size > 0) {
+                        val output = aac.getOutputBuffer(outputIndex)
+                        if (output != null) {
+                            val frame = ByteArray(info.size)
+                            output.position(info.offset)
+                            output.get(frame, 0, info.size)
+                            segmentWriter.onAudio(frame, 0, frame.size)
+                        }
+                    }
+                    aac.releaseOutputBuffer(outputIndex, false)
+                }
+            }
+        } catch (error: Exception) {
+            onStatus("microfone parou (${error.message ?: "?"})")
+        } finally {
+            runCatching { record.stop() }
+            runCatching { record.release() }
+            runCatching { aac.stop() }
+            runCatching { aac.release() }
+        }
+    }
+
+    // ---------- Ciclo de vida ----------
+
+    private fun closePipeline() {
+        audioRunning = false
+        runCatching { audioThread?.join(1_500) }
+        audioThread = null
+
+        runCatching { session?.close() }
+        session = null
+        runCatching { camera?.close() }
+        camera = null
+        runCatching { encoder?.stop() }
+        runCatching { encoder?.release() }
+        encoder = null
+        runCatching { inputSurface?.release() }
+        inputSurface = null
+        runCatching { writer?.close() }
+        writer = null
+    }
+
+    private fun scheduleRestart() {
+        val activeHandler = handler ?: return
+        if (!running.get() || restartPending) return
+        restartPending = true
+        activeHandler.post { closePipeline() }
+        activeHandler.postDelayed(
+            {
+                restartPending = false
+                if (running.get()) openPipeline()
+            },
+            10_000L
+        )
+    }
+
+    private fun pickCamera(manager: CameraManager): String? {
+        val wanted = if (settings.useFrontLens) {
+            CameraCharacteristics.LENS_FACING_FRONT
+        } else {
+            CameraCharacteristics.LENS_FACING_BACK
+        }
+        return manager.cameraIdList.firstOrNull { id ->
+            runCatching {
+                manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == wanted
+            }.getOrDefault(false)
+        } ?: manager.cameraIdList.firstOrNull()
+    }
+
+    private fun pickSize(characteristics: CameraCharacteristics): Size {
+        val targetHeight = if (settings.highQuality) 720 else 480
+        val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val sizes: Array<Size> = map?.getOutputSizes(MediaCodec::class.java)
+            ?: map?.getOutputSizes(SurfaceTexture::class.java)
+            ?: emptyArray()
+
+        val candidates = sizes.filter {
+            it.height <= targetHeight && it.width <= 1920 && it.width % 2 == 0 && it.height % 2 == 0
+        }
+        val best = candidates.sortedWith(
+            compareBy<Size>(
+                { if (abs(it.width.toDouble() / it.height - 16.0 / 9.0) < 0.05) 0 else 1 },
+                { -(it.width * it.height) }
+            )
+        ).firstOrNull()
+
+        return best ?: Size(1280, 720)
+    }
+
+    private fun pickFpsRange(characteristics: CameraCharacteristics): Range<Int>? {
+        val ranges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?: return null
+        return ranges.firstOrNull { it.lower == FPS && it.upper == FPS }
+            ?: ranges.filter { it.upper == FPS }.maxByOrNull { it.lower }
+            ?: ranges.filter { it.lower <= FPS && it.upper >= FPS }.minByOrNull { it.upper }
+    }
+
+    companion object {
+        private const val FPS = 15
+        private const val AUDIO_RATE = 16_000
+
+        /** Separa SPS e PPS do buffer de configuração do codificador. */
+        internal fun splitParameterSets(data: ByteArray): Pair<ByteArray?, ByteArray?> {
+            val starts = ArrayList<Int>()
+            var i = 0
+            while (i + 3 < data.size) {
+                if (data[i].toInt() == 0 && data[i + 1].toInt() == 0 && data[i + 2].toInt() == 1) {
+                    starts += i
+                    i += 3
+                } else {
+                    i++
+                }
+            }
+
+            var sps: ByteArray? = null
+            var pps: ByteArray? = null
+            for (index in starts.indices) {
+                val payloadStart = starts[index] + 3
+                val end = if (index + 1 < starts.size) {
+                    // remove o zero extra do código de início de 4 bytes seguinte
+                    val next = starts[index + 1]
+                    if (next > 0 && data[next - 1].toInt() == 0) next - 1 else next
+                } else {
+                    data.size
+                }
+                if (payloadStart >= end) continue
+                val nal = byteArrayOf(0, 0, 0, 1) + data.copyOfRange(payloadStart, end)
+                when (data[payloadStart].toInt() and 0x1F) {
+                    7 -> sps = nal
+                    8 -> pps = nal
+                }
+            }
+            return sps to pps
+        }
+    }
+}

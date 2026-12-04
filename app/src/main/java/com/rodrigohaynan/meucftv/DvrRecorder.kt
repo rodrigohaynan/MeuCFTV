@@ -14,8 +14,18 @@ object DvrStatus {
     @Volatile var recorder: String = ""
     @Volatile var uploader: String = ""
 
+    private val cameras = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun setCamera(name: String, message: String) {
+        cameras[name] = message.removePrefix("DVR: ")
+    }
+
+    fun clearCameras() = cameras.clear()
+
     fun summary(): String =
-        listOf(recorder, uploader).filter { it.isNotBlank() }.joinToString("\n")
+        (listOf(recorder) + cameras.toSortedMap().map { "${it.key}: ${it.value}" } + listOf(uploader))
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
 }
 
 /**

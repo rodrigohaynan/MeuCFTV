@@ -1,0 +1,187 @@
+package com.rodrigohaynan.meucftv
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Uma câmera IP cadastrada no app. */
+data class SavedCamera(
+    val id: String,
+    val config: CameraConfig,
+    val recordInDvr: Boolean = true
+)
+
+/**
+ * Lista de câmeras IP (senhas criptografadas no Keystore).
+ *
+ * A câmera selecionada também é gravada no [SecureCameraStore], que continua
+ * sendo usado pelo Ao vivo, PTZ, microfone e pelo relay remoto do Hub.
+ */
+class CameraRegistry(private val context: Context) {
+
+    private val prefs =
+        context.getSharedPreferences("meucftv_cameras", Context.MODE_PRIVATE)
+
+    private val cipher = KeystoreCipher("meucftv_camera_list")
+
+    fun list(): List<SavedCamera> {
+        val stored = read()
+        if (stored.isNotEmpty() || prefs.getBoolean(KEY_MIGRATED, false)) {
+            return stored
+        }
+
+        // Primeira vez na v0.7: traz a câmera única das versões anteriores.
+        prefs.edit().putBoolean(KEY_MIGRATED, true).apply()
+        val legacy = SecureCameraStore(context).load()
+        if (!legacy.isConfigured) return emptyList()
+
+        val camera = SavedCamera(id = newId(), config = legacy)
+        write(listOf(camera))
+        prefs.edit().putString(KEY_SELECTED, camera.id).apply()
+        return listOf(camera)
+    }
+
+    fun selected(): SavedCamera? {
+        val cameras = list()
+        val id = prefs.getString(KEY_SELECTED, null)
+        return cameras.firstOrNull { it.id == id } ?: cameras.firstOrNull()
+    }
+
+    fun select(id: String) {
+        val camera = list().firstOrNull { it.id == id } ?: return
+        prefs.edit().putString(KEY_SELECTED, id).apply()
+        SecureCameraStore(context).save(camera.config)
+    }
+
+    /** Inclui ou atualiza. Garante nomes únicos (o nome vira a pasta na nuvem). */
+    fun upsert(camera: SavedCamera): SavedCamera {
+        val cameras = list().toMutableList()
+        val others = cameras.filter { it.id != camera.id }
+
+        var name = camera.config.name.trim().ifBlank { "Câmera" }
+        var counter = 2
+        val base = name
+        while (others.any { cameraSlug(it.config.name) == cameraSlug(name) }) {
+            name = "$base $counter"
+            counter++
+        }
+
+        val fixed = camera.copy(config = camera.config.copy(name = name))
+        val index = cameras.indexOfFirst { it.id == fixed.id }
+        if (index >= 0) cameras[index] = fixed else cameras += fixed
+        write(cameras)
+
+        val selectedId = prefs.getString(KEY_SELECTED, null)
+        if (selectedId == null || selectedId == fixed.id || cameras.size == 1) {
+            select(fixed.id)
+        }
+        return fixed
+    }
+
+    fun remove(id: String) {
+        val cameras = list().filter { it.id != id }
+        write(cameras)
+
+        if (prefs.getString(KEY_SELECTED, null) == id) {
+            val next = cameras.firstOrNull()
+            if (next != null) {
+                select(next.id)
+            } else {
+                prefs.edit().remove(KEY_SELECTED).apply()
+                SecureCameraStore(context).save(CameraConfig(host = "", password = ""))
+            }
+        }
+    }
+
+    fun newId(): String = "cam-${System.currentTimeMillis()}"
+
+    private fun read(): List<SavedCamera> {
+        val text = prefs.getString(KEY_LIST, null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(text)
+            (0 until array.length()).map { index ->
+                val json = array.getJSONObject(index)
+                SavedCamera(
+                    id = json.getString("id"),
+                    recordInDvr = json.optBoolean("recordInDvr", true),
+                    config = CameraConfig(
+                        name = json.optString("name", "Câmera"),
+                        host = json.optString("host"),
+                        rtspPort = json.optInt("rtspPort", 554),
+                        onvifPort = json.optInt("onvifPort", 5000),
+                        rtspPath = json.optString("rtspPath", "/onvif1"),
+                        rtspUser = json.optString("rtspUser", "admin"),
+                        onvifUser = json.optString("onvifUser", "administrator"),
+                        password = cipher.decrypt(json.optString("password")),
+                        talkbackCodec = runCatching {
+                            TalkbackCodec.valueOf(json.optString("talkbackCodec"))
+                        }.getOrDefault(TalkbackCodec.PCM16)
+                    )
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun write(cameras: List<SavedCamera>) {
+        val array = JSONArray()
+        cameras.forEach { camera ->
+            val c = camera.config
+            array.put(
+                JSONObject()
+                    .put("id", camera.id)
+                    .put("recordInDvr", camera.recordInDvr)
+                    .put("name", c.name)
+                    .put("host", c.host.trim())
+                    .put("rtspPort", c.rtspPort)
+                    .put("onvifPort", c.onvifPort)
+                    .put("rtspPath", if (c.rtspPath.startsWith("/")) c.rtspPath else "/${c.rtspPath}")
+                    .put("rtspUser", c.rtspUser)
+                    .put("onvifUser", c.onvifUser)
+                    .put("password", cipher.encrypt(c.password))
+                    .put("talkbackCodec", c.talkbackCodec.name)
+            )
+        }
+        prefs.edit().putString(KEY_LIST, array.toString()).apply()
+    }
+
+    companion object {
+        private const val KEY_LIST = "cameras"
+        private const val KEY_SELECTED = "selected_id"
+        private const val KEY_MIGRATED = "migrated_v07"
+    }
+}
+
+/** Configuração do celular como câmera (só vale no celular Hub). */
+data class PhoneCameraSettings(
+    val enabled: Boolean = false,
+    val name: String = "Celular",
+    val useFrontLens: Boolean = false,
+    val rotation: Int = 0,
+    val highQuality: Boolean = true,
+    val recordAudio: Boolean = true
+)
+
+class PhoneCameraStore(context: Context) {
+    private val prefs =
+        context.getSharedPreferences("meucftv_phone_camera", Context.MODE_PRIVATE)
+
+    fun load(): PhoneCameraSettings = PhoneCameraSettings(
+        enabled = prefs.getBoolean("enabled", false),
+        name = prefs.getString("name", "Celular") ?: "Celular",
+        useFrontLens = prefs.getBoolean("front", false),
+        rotation = prefs.getInt("rotation", 0),
+        highQuality = prefs.getBoolean("high_quality", true),
+        recordAudio = prefs.getBoolean("audio", true)
+    )
+
+    fun save(settings: PhoneCameraSettings) {
+        prefs.edit()
+            .putBoolean("enabled", settings.enabled)
+            .putString("name", settings.name.trim().ifBlank { "Celular" })
+            .putBoolean("front", settings.useFrontLens)
+            .putInt("rotation", ((settings.rotation % 360) + 360) % 360)
+            .putBoolean("high_quality", settings.highQuality)
+            .putBoolean("audio", settings.recordAudio)
+            .apply()
+    }
+}

@@ -48,12 +48,19 @@ jobs:
           fi
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug --no-daemon
+        run: |
+          set -o pipefail
+          gradle :app:assembleDebug --no-daemon 2>&1 | tee build.log
+
+      - name: Report compile errors
+        if: failure()
+        run: |
+          grep -E "^e: |error:|What went wrong" -A2 build.log | head -60 | while IFS= read -r line; do echo "::error::$line"; done
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: MeuCFTV-v0.6.0
+          name: MeuCFTV-v0.7.0
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30

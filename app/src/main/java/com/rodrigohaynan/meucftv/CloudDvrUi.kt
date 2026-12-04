@@ -58,6 +58,7 @@ private fun reloadDvr(context: Context) {
         context.startService(
             Intent(context, HubService::class.java)
                 .setAction(HubService.ACTION_RELOAD_DVR)
+                .putExtra(HubService.EXTRA_FROM_UI, true)
         )
     }
 }
@@ -394,7 +395,7 @@ private fun CloudSettingsForm(
 }
 
 @Composable
-private fun SwitchRow(
+internal fun SwitchRow(
     label: String,
     checked: Boolean,
     onChange: (Boolean) -> Unit

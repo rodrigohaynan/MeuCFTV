@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MeuCftvApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val registry = remember { CameraRegistry(context) }
     val store = remember { SecureCameraStore(context) }
     val hubPreferences = remember { HubPreferences(context) }
     val streamController = remember { CameraStreamController() }
@@ -84,6 +86,8 @@ private fun MeuCftvApp() {
     }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
+    var cameras by remember { mutableStateOf(registry.list()) }
+    var selectedCameraId by remember { mutableStateOf(registry.selected()?.id) }
     var config by remember { mutableStateOf(store.load()) }
     var tab by remember {
         mutableStateOf(if (config.isConfigured) TAB_LIVE else TAB_SETTINGS)
@@ -179,6 +183,9 @@ private fun MeuCftvApp() {
                     HubService::class.java
                 ).setAction(
                     HubService.ACTION_START
+                ).putExtra(
+                    HubService.EXTRA_FROM_UI,
+                    true
                 )
             )
 
@@ -228,6 +235,59 @@ private fun MeuCftvApp() {
             talkback.stop()
             if (streamController.isRecording()) {
                 streamController.stopRecording { }
+            }
+        }
+    }
+
+    fun reloadHubDvr() {
+        if (!hubPreferences.isEnabled()) return
+        runCatching {
+            context.startService(
+                Intent(context, HubService::class.java)
+                    .setAction(HubService.ACTION_RELOAD_DVR)
+                    .putExtra(HubService.EXTRA_FROM_UI, true)
+            )
+        }
+    }
+
+    fun refreshCameras() {
+        cameras = registry.list()
+        selectedCameraId = registry.selected()?.id
+        config = store.load()
+    }
+
+    fun stopLiveActivity() {
+        if (streamController.isRecording()) {
+            streamController.stopRecording { message ->
+                mainHandler.post { status = message }
+            }
+            recording = false
+        }
+        stopTalkback()
+    }
+
+    fun selectCamera(camera: SavedCamera) {
+        if (camera.id == selectedCameraId) return
+        stopLiveActivity()
+        registry.select(camera.id)
+        refreshCameras()
+        audioDetected = false
+        status = "Câmera: ${camera.config.name}"
+    }
+
+    // Depois de reiniciar o celular, o Android só deixa religar a câmera
+    // do celular Hub com o app aberto.
+    LaunchedEffect(Unit) {
+        if (
+            hubPreferences.isEnabled() &&
+            PhoneCameraStore(context).load().enabled
+        ) {
+            runCatching {
+                context.startService(
+                    Intent(context, HubService::class.java)
+                        .setAction(HubService.ACTION_ENSURE_PHONE_CAMERA)
+                        .putExtra(HubService.EXTRA_FROM_UI, true)
+                )
             }
         }
     }
@@ -305,6 +365,14 @@ private fun MeuCftvApp() {
             ) {
                 when (tab) {
                     TAB_LIVE -> {
+                        if (cameras.size > 1) {
+                            LiveCameraSelector(
+                                cameras = cameras,
+                                selectedId = selectedCameraId,
+                                onSelect = { selectCamera(it) }
+                            )
+                        }
+
                         if (config.isConfigured) {
                             Card(modifier = Modifier.fillMaxWidth()) {
                                 Box(
@@ -490,27 +558,35 @@ private fun MeuCftvApp() {
                     }
 
                     else -> {
-                        Text(
-                            "Câmera",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-
-                        CameraSettings(
-                            current = config,
-                            onSave = { newConfig ->
-                                if (streamController.isRecording()) {
-                                    streamController.stopRecording { message ->
-                                        mainHandler.post { status = message }
-                                    }
-                                }
-
-                                stopTalkback()
-                                store.save(newConfig)
-                                config = newConfig
+                        CamerasManagerCard(
+                            cameras = cameras,
+                            selectedId = selectedCameraId,
+                            onSave = { camera ->
+                                val wasEmpty = cameras.isEmpty()
+                                val isSelected = camera.id == selectedCameraId
+                                if (isSelected) stopLiveActivity()
+                                val saved = registry.upsert(camera)
+                                refreshCameras()
+                                if (isSelected) audioDetected = false
+                                status = "Câmera ${saved.config.name} salva"
+                                reloadHubDvr()
+                                if (wasEmpty) tab = TAB_LIVE
+                            },
+                            onRemove = { camera ->
+                                if (camera.id == selectedCameraId) stopLiveActivity()
+                                registry.remove(camera.id)
+                                refreshCameras()
+                                status = "Câmera ${camera.config.name} removida"
+                                reloadHubDvr()
+                            },
+                            onToggleDvr = { camera ->
+                                registry.upsert(camera.copy(recordInDvr = !camera.recordInDvr))
+                                refreshCameras()
+                                reloadHubDvr()
+                            },
+                            onSelect = { camera ->
+                                selectCamera(camera)
                                 tab = TAB_LIVE
-                                audioDetected = false
-                                recording = false
-                                status = "Configuração salva"
                             }
                         )
 
@@ -542,6 +618,11 @@ private fun MeuCftvApp() {
                                 }
                             )
                         }
+
+                        PhoneCameraCard(
+                            hubEnabled = hubEnabled,
+                            onChanged = { reloadHubDvr() }
+                        )
 
                         CloudSettingsCard(
                             hubEnabled = hubEnabled
@@ -903,9 +984,11 @@ private fun PtzControls(
 }
 
 @Composable
-private fun CameraSettings(
+internal fun CameraSettings(
     current: CameraConfig,
-    onSave: (CameraConfig) -> Unit
+    onSave: (CameraConfig) -> Unit,
+    title: String = "Configuração da câmera",
+    onCancel: (() -> Unit)? = null
 ) {
     var draft by remember(current) { mutableStateOf(current) }
 
@@ -915,7 +998,7 @@ private fun CameraSettings(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                "Configuração da câmera",
+                title,
                 style = MaterialTheme.typography.titleMedium
             )
 
@@ -1029,6 +1112,15 @@ private fun CameraSettings(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Salvar câmera")
+            }
+
+            if (onCancel != null) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Cancelar")
+                }
             }
         }
     }

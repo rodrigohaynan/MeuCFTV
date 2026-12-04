@@ -1,0 +1,437 @@
+package com.rodrigohaynan.meucftv
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Botões para trocar de câmera na aba Ao vivo. */
+@Composable
+fun LiveCameraSelector(
+    cameras: List<SavedCamera>,
+    selectedId: String?,
+    onSelect: (SavedCamera) -> Unit
+) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        cameras.forEach { camera ->
+            if (camera.id == selectedId) {
+                Button(onClick = {}) { Text(camera.config.name) }
+            } else {
+                OutlinedButton(onClick = { onSelect(camera) }) { Text(camera.config.name) }
+            }
+        }
+    }
+}
+
+/** Lista de câmeras IP com editar, remover, gravar e busca na rede. */
+@Composable
+fun CamerasManagerCard(
+    cameras: List<SavedCamera>,
+    selectedId: String?,
+    onSave: (SavedCamera) -> Unit,
+    onRemove: (SavedCamera) -> Unit,
+    onToggleDvr: (SavedCamera) -> Unit,
+    onSelect: (SavedCamera) -> Unit
+) {
+    var editing by remember { mutableStateOf<SavedCamera?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf<String?>(null) }
+
+    val current = editing
+    if (current != null) {
+        val isNew = cameras.none { it.id == current.id }
+        CameraSettings(
+            current = current.config,
+            title = if (isNew) "Nova câmera" else "Editar ${current.config.name}",
+            onSave = { config ->
+                onSave(current.copy(config = config))
+                editing = null
+            },
+            onCancel = { editing = null }
+        )
+        return
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Câmeras", style = MaterialTheme.typography.titleMedium)
+
+            if (cameras.isEmpty()) {
+                Text(
+                    "Nenhuma câmera cadastrada. Com o celular no Wi‑Fi das câmeras, " +
+                        "toque em Procurar na rede.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            cameras.forEachIndexed { index, camera ->
+                if (index > 0) HorizontalDivider()
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        (if (camera.id == selectedId) "● " else "") + camera.config.name,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        "${camera.config.host} • " +
+                            if (camera.recordInDvr) "grava no DVR" else "não grava no DVR",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (camera.id != selectedId) {
+                            TextButton(onClick = { onSelect(camera) }) { Text("Ver ao vivo") }
+                        }
+                        TextButton(onClick = { editing = camera }) { Text("Editar") }
+                        TextButton(onClick = { onToggleDvr(camera) }) {
+                            Text(if (camera.recordInDvr) "Não gravar" else "Gravar")
+                        }
+                        TextButton(
+                            onClick = {
+                                if (confirmRemove == camera.id) {
+                                    confirmRemove = null
+                                    onRemove(camera)
+                                } else {
+                                    confirmRemove = camera.id
+                                }
+                            }
+                        ) {
+                            Text(if (confirmRemove == camera.id) "Confirmar remoção" else "Remover")
+                        }
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { searching = true }) { Text("Procurar na rede") }
+                OutlinedButton(
+                    onClick = {
+                        editing = SavedCamera(
+                            id = "cam-${System.currentTimeMillis()}",
+                            config = CameraConfig(name = "Câmera ${cameras.size + 1}")
+                        )
+                    }
+                ) {
+                    Text("Adicionar manual")
+                }
+            }
+        }
+    }
+
+    if (searching) {
+        DiscoveryCard(
+            existingHosts = cameras.map { it.config.host.trim() }.toSet(),
+            onPick = { found ->
+                editing = SavedCamera(
+                    id = "cam-${System.currentTimeMillis()}",
+                    config = CameraConfig(
+                        name = found.name.ifBlank { "Câmera ${cameras.size + 1}" }.take(30),
+                        host = found.host,
+                        onvifPort = found.onvifPort ?: 5000,
+                        password = ""
+                    )
+                )
+                searching = false
+            },
+            onClose = { searching = false }
+        )
+    }
+}
+
+@Composable
+private fun DiscoveryCard(
+    existingHosts: Set<String>,
+    onPick: (DiscoveredCamera) -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    var progress by remember { mutableStateOf("Procurando câmeras...") }
+    var results by remember { mutableStateOf<List<DiscoveredCamera>?>(null) }
+    var attempt by remember { mutableStateOf(0) }
+
+    LaunchedEffect(attempt) {
+        results = null
+        progress = "Procurando câmeras..."
+        val found = withContext(Dispatchers.IO) {
+            runCatching {
+                CameraDiscovery.scan(context) { message -> progress = message }
+            }.getOrElse {
+                progress = "Falha na busca: ${it.message ?: it.javaClass.simpleName}"
+                emptyList()
+            }
+        }
+        results = found
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Câmeras na rede", style = MaterialTheme.typography.titleMedium)
+
+            val list = results
+            when {
+                list == null -> {
+                    Text(progress, style = MaterialTheme.typography.bodySmall)
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
+                list.isEmpty() -> Text(
+                    "Nenhuma câmera encontrada. Confira se este celular está no mesmo Wi‑Fi " +
+                        "das câmeras e se elas estão ligadas. Você ainda pode adicionar manualmente.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+
+                else -> list.forEach { camera ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(camera.title, style = MaterialTheme.typography.titleSmall)
+                            val details = buildList {
+                                add(camera.host)
+                                camera.onvifPort?.let { add("ONVIF $it") }
+                                if (camera.rtspOpen) add("RTSP 554")
+                                if (camera.hardware.isNotBlank() && camera.hardware != camera.title) {
+                                    add(camera.hardware)
+                                }
+                            }
+                            Text(details.joinToString(" • "), style = MaterialTheme.typography.bodySmall)
+                        }
+
+                        if (camera.host in existingHosts) {
+                            Text("Já cadastrada", style = MaterialTheme.typography.labelMedium)
+                        } else {
+                            Button(onClick = { onPick(camera) }) { Text("Adicionar") }
+                        }
+                    }
+                }
+            }
+
+            if (list != null && list.isNotEmpty()) {
+                Text(
+                    "Ao adicionar, digite a senha NVR definida no app Yoosee.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { attempt += 1 }, enabled = list != null) {
+                    Text("Procurar de novo")
+                }
+                TextButton(onClick = onClose) { Text("Fechar") }
+            }
+        }
+    }
+}
+
+/** Configuração do celular Hub como câmera. */
+@Composable
+fun PhoneCameraCard(
+    hubEnabled: Boolean,
+    onChanged: () -> Unit
+) {
+    val context = LocalContext.current
+    val store = remember { PhoneCameraStore(context) }
+    var settings by remember { mutableStateOf(store.load()) }
+    var name by remember { mutableStateOf(settings.name) }
+    var message by remember { mutableStateOf("") }
+
+    fun save(updated: PhoneCameraSettings) {
+        store.save(updated)
+        settings = store.load()
+        onChanged()
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        if (result[Manifest.permission.CAMERA] == true) {
+            save(settings.copy(enabled = true))
+            message = if (result[Manifest.permission.RECORD_AUDIO] == true) {
+                "Câmera do celular ligada"
+            } else {
+                "Câmera ligada sem microfone (permissão negada)"
+            }
+        } else {
+            message = "Sem permissão da câmera o celular não pode gravar"
+        }
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Câmera deste celular", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Usa a câmera do próprio celular Hub como mais uma câmera do DVR na nuvem. " +
+                    "Deixe-o fixo e no carregador. O Android mostra o aviso de câmera em uso.",
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            SwitchRow(
+                label = "Usar este celular como câmera",
+                checked = settings.enabled,
+                onChange = { on ->
+                    if (!on) {
+                        save(settings.copy(enabled = false))
+                        message = "Câmera do celular desligada"
+                    } else if (
+                        context.checkSelfPermission(Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        save(settings.copy(enabled = true))
+                        message = "Câmera do celular ligada"
+                    } else {
+                        permissionLauncher.launch(
+                            arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                        )
+                    }
+                }
+            )
+
+            if (settings.enabled) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Nome da câmera") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = { save(settings.copy(name = name)) },
+                        enabled = name.isNotBlank() && name.trim() != settings.name
+                    ) {
+                        Text("OK")
+                    }
+                }
+
+                ChoiceRow(
+                    label = "Lente",
+                    options = listOf("Traseira", "Frontal"),
+                    selected = if (settings.useFrontLens) 1 else 0,
+                    onSelect = { save(settings.copy(useFrontLens = it == 1)) }
+                )
+
+                ChoiceRow(
+                    label = "Qualidade",
+                    options = listOf("720p", "480p"),
+                    selected = if (settings.highQuality) 0 else 1,
+                    onSelect = { save(settings.copy(highQuality = it == 0)) }
+                )
+
+                ChoiceRow(
+                    label = "Girar vídeo",
+                    options = listOf("0°", "90°", "180°", "270°"),
+                    selected = settings.rotation / 90,
+                    onSelect = { save(settings.copy(rotation = it * 90)) }
+                )
+
+                SwitchRow(
+                    label = "Gravar o som do microfone",
+                    checked = settings.recordAudio,
+                    onChange = { on ->
+                        save(settings.copy(recordAudio = on))
+                        if (
+                            on && context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            permissionLauncher.launch(
+                                arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                            )
+                        }
+                    }
+                )
+
+                Text(
+                    if (hubEnabled) {
+                        "Grava junto com as outras câmeras quando o DVR na nuvem está ligado. " +
+                            "Se o celular reiniciar, abra o MeuCFTV uma vez para religar a câmera."
+                    } else {
+                        "Ligue o Hub e o DVR na nuvem (\"Gravar neste celular\") para começar."
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            if (message.isNotBlank()) {
+                Text(message, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChoiceRow(
+    label: String,
+    options: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            options.forEachIndexed { index, option ->
+                if (index == selected) {
+                    Button(onClick = { onSelect(index) }) { Text(option) }
+                } else {
+                    OutlinedButton(onClick = { onSelect(index) }) { Text(option) }
+                }
+            }
+        }
+    }
+}
