@@ -94,7 +94,10 @@ fun DvrStatusCard(hubEnabled: Boolean, cameras: List<SavedCamera> = emptyList())
         RemoteHubStatusCard(cloud = cloud, cameras = cameras)
         return
     }
-    if (!cloud.dvrEnabled) return
+    if (!cloud.dvrEnabled || !cloud.isConfigured) {
+        HubNotRecordingCard(cloud)
+        return
+    }
 
     var dvrStatus by remember { mutableStateOf(DvrStatus.summary()) }
     LaunchedEffect(Unit) {
@@ -119,6 +122,60 @@ fun DvrStatusCard(hubEnabled: Boolean, cameras: List<SavedCamera> = emptyList())
                 if (dvrStatus.isBlank()) "Iniciando..." else dvrStatus,
                 style = MaterialTheme.typography.bodySmall
             )
+        }
+    }
+}
+
+/** Hub ligado aqui, mas a gravação na nuvem está desligada: avisa e liga com um toque. */
+@Composable
+private fun HubNotRecordingCard(initial: CloudConfig) {
+    val context = LocalContext.current
+    var cloud by remember { mutableStateOf(initial) }
+    if (cloud.dvrEnabled && cloud.isConfigured) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "● Gravação ligada. Os primeiros clipes aparecem em cerca de 1 minuto.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(14.dp)
+            )
+        }
+        return
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("⚠ Este celular é o Hub, mas NÃO está gravando", style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (!cloud.isConfigured) {
+                    "A nuvem não está conectada neste celular. Em Configurações > Nuvem do DVR, " +
+                        "conecte o Google Drive ou o Cloudflare R2."
+                } else {
+                    "\"Gravar neste celular\" está desligado, então nenhum clipe vai para a nuvem. " +
+                        "Ligue só no celular que fica em casa (o Hub); no celular que você leva, deixe desligado."
+                },
+                style = MaterialTheme.typography.bodySmall
+            )
+            if (cloud.isConfigured) {
+                Button(
+                    onClick = {
+                        val updated = cloud.copy(dvrEnabled = true)
+                        CloudStore(context).save(updated)
+                        cloud = updated
+                        runCatching {
+                            context.startService(
+                                Intent(context, HubService::class.java)
+                                    .setAction(HubService.ACTION_RELOAD_DVR)
+                                    .putExtra(HubService.EXTRA_FROM_UI, true)
+                            )
+                        }
+                    }
+                ) { Text("Ligar a gravação neste celular") }
+            }
         }
     }
 }
@@ -456,9 +513,17 @@ fun CloudSettingsCard(
                             if (parsed == null) {
                                 message = "Não encontrei um acesso do MeuCFTV copiado"
                             } else {
+                                // No celular Hub, colar o acesso NÃO desliga a gravação
+                                // (antes desligava e o Hub parava de gravar sem avisar).
+                                val keepRecording = hubEnabled && cloud.dvrEnabled
                                 applyConfig(
-                                    parsed,
-                                    "Acesso colado • este celular ficou como visualizador"
+                                    parsed.copy(
+                                        dvrEnabled = keepRecording,
+                                        recordAudio = cloud.recordAudio,
+                                        motionSensitivity = cloud.motionSensitivity
+                                    ),
+                                    if (keepRecording) "Acesso colado • gravação deste Hub continua ligada"
+                                    else "Acesso colado • este celular ficou como visualizador"
                                 )
                             }
                         }

@@ -4,6 +4,14 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+
+## v0.14.1 — gravação parada sem aviso e som
+
+- Corrigido: "Colar acesso" no celular Hub desligava "Gravar neste celular" e a gravação parava sem aviso. Agora a gravação continua ligada.
+- Gravações avisa em vermelho quando o Hub está ligado mas não grava, com botão "Ligar a gravação neste celular".
+- O Hub informa aos outros celulares a versão do app e a situação do microfone; o Ao vivo explica por que a câmera de outro celular está sem som.
+- Mosaico: com o som ligado, a Yoosee usa o stream principal (o econômico pode vir sem áudio).
+
 ## v0.14.0 — som do celular, áudio no mosaico e câmeras sem duplicar
 
 - O celular Hub agora transmite o **som do microfone** ao vivo (AAC), além do vídeo. Basta "Gravar o som do microfone" ligado nele.

@@ -76,6 +76,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         volumeControlStream = AudioManager.STREAM_MUSIC
+        BuildConfigVersion.name = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull().orEmpty()
 
         setContent {
             MaterialTheme {
@@ -385,6 +388,28 @@ private fun MeuCftvApp() {
     }
 
     var livePlaying by remember { mutableStateOf(false) }
+
+    // Câmera de outro celular sem som: pergunta ao celular o motivo e mostra.
+    LaunchedEffect(config.host, config.rtspPath, config.password, livePlaying) {
+        if (!livePlaying || config.rtspPath != PhoneLiveServer.PATH || config.host == "127.0.0.1") {
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(8_000)
+        if (audioDetected) return@LaunchedEffect
+        val result = withContext(Dispatchers.IO) {
+            HubStatusProbe.fetch(config.host, config.password, config.rtspPort)
+        }
+        status = when (result) {
+            is HubStatusProbe.Result.Ok -> {
+                val mic = result.lines.firstOrNull { it.startsWith("Microfone:") } ?: "Microfone: não informado"
+                val version = result.lines.firstOrNull { it.startsWith("Versão do app:") }.orEmpty()
+                "Sem som deste celular • $mic" + if (version.isNotBlank()) " • $version" else ""
+            }
+            HubStatusProbe.Result.OldVersion ->
+                "Sem som: o outro celular está com versão antiga do MeuCFTV. Atualize nele."
+            else -> status
+        }
+    }
 
     val livePlayer: @Composable (Modifier) -> Unit = { modifier ->
         RtspPlayer(

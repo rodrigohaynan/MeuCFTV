@@ -112,6 +112,20 @@ object HubStatusProbe {
                 }
         }
 
+        val mic = lines.firstOrNull { it.startsWith("Microfone:") }?.substringAfter(':')?.trim().orEmpty()
+        when {
+            mic.startsWith("desligado") -> tips += "Sem som do celular Hub: nele, em Configurações > " +
+                "Câmera deste celular, ligue \"Gravar o som do microfone\" e toque em Salvar."
+            mic.startsWith("sem permissão") -> tips += "Sem som do celular Hub: permita o microfone para o " +
+                "MeuCFTV nas configurações do Android dele."
+            mic.isNotBlank() && mic != "ligado" -> tips += "Microfone do celular Hub: $mic"
+        }
+        val version = lines.firstOrNull { it.startsWith("Versão do app:") }?.substringAfter(':')?.trim().orEmpty()
+        if (version.isNotBlank() && BuildConfigVersion.name.isNotBlank() && version != BuildConfigVersion.name) {
+            tips += "O celular Hub está com a versão $version e este com ${BuildConfigVersion.name}. " +
+                "Instale a mesma versão nos dois."
+        }
+
         if (text.contains("abra o MeuCFTV neste celular")) {
             tips += "Abra o app MeuCFTV no celular Hub uma vez para liberar a câmera dele."
         }
@@ -121,4 +135,9 @@ object HubStatusProbe {
         }
         return tips
     }
+}
+
+/** Versão deste app (preenchida ao abrir o app). */
+object BuildConfigVersion {
+    @Volatile var name: String = ""
 }

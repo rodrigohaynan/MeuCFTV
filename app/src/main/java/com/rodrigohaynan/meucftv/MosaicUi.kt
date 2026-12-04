@@ -220,7 +220,8 @@ private fun MosaicLiveTile(
     val hasSubStream = path == "onvif1" || path == "onvif2"
     // Tenta o stream econômico; se a câmera recusar, usa o principal.
     var useMain by remember(config.host, config.rtspPath) { mutableStateOf(false) }
-    val tilePath = if (hasSubStream && !useMain) "/onvif2" else config.rtspPath
+    // Com som ligado usa o stream principal: o econômico das Yoosee pode vir sem áudio.
+    val tilePath = if (hasSubStream && !useMain && !audioOn) "/onvif2" else config.rtspPath
 
     key(config.host, config.rtspPort, tilePath, config.password, audioOn) {
         var view by remember { mutableStateOf<RtspSurfaceView?>(null) }

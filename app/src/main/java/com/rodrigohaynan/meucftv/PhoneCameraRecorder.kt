@@ -171,8 +171,11 @@ class PhoneCameraRecorder(
                 if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
                     startAudio(segmentWriter?.takeIf { cloud.recordAudio })
                 } else {
+                    micStatus = "sem permissão do microfone"
                     onStatus("sem permissão do microfone: só vídeo")
                 }
+            } else {
+                micStatus = "desligado em \"Gravar o som do microfone\""
             }
 
             manager.openCamera(
@@ -316,6 +319,7 @@ class PhoneCameraRecorder(
             )
             if (record.state != AudioRecord.STATE_INITIALIZED) {
                 record.release()
+                micStatus = "microfone ocupado ou indisponível"
                 onStatus("microfone indisponível: gravando só vídeo")
                 return
             }
@@ -345,11 +349,13 @@ class PhoneCameraRecorder(
             PhoneLiveServer.setAudioConfig(SegmentWriter.makeAacCsd(AUDIO_RATE, 1), AUDIO_RATE, 1)
 
             audioRunning = true
+            micStatus = "ligado"
             audioThread = Thread(
                 { audioLoop(record, aac, segmentWriter) },
                 "MeuCFTV-PhoneMic"
             ).apply { start() }
         } catch (error: Exception) {
+            micStatus = "falhou (${error.message ?: "?"})"
             onStatus("microfone indisponível (${error.message ?: "?"}): gravando só vídeo")
         }
     }
@@ -397,6 +403,7 @@ class PhoneCameraRecorder(
                 }
             }
         } catch (error: Exception) {
+            micStatus = "parou (${error.message ?: "?"})"
             onStatus("microfone parou (${error.message ?: "?"})")
         } finally {
             PhoneLiveServer.clearAudio()
@@ -483,6 +490,9 @@ class PhoneCameraRecorder(
     }
 
     companion object {
+        /** Situação do microfone, para mostrar nos outros celulares. */
+        @Volatile var micStatus: String = "desligado"
+
         private const val FPS = 15
         private const val AUDIO_RATE = 16_000
 

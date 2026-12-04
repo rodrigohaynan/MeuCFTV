@@ -364,8 +364,22 @@ class HubService : Service() {
         val recording = CameraRegistry(this).list()
             .filter { it.recordInDvr && it.config.rtspPath != PhoneLiveServer.PATH }
             .joinToString(", ") { it.config.name }
-        return (listOf(head, "Marcadas para gravar: " + recording.ifBlank { "nenhuma câmera IP" }) +
-            DvrStatus.summary().lines())
+        val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }
+            .getOrNull().orEmpty()
+        val phone = PhoneCameraStore(this).load()
+        val mic = if (phone.enabled) {
+            "Microfone: " + if (phoneRecorder == null) "câmera do celular parada" else PhoneCameraRecorder.micStatus
+        } else {
+            ""
+        }
+        return (
+            listOf(
+                "Versão do app: $version",
+                head,
+                "Marcadas para gravar: " + recording.ifBlank { "nenhuma câmera IP" },
+                mic
+            ) + DvrStatus.summary().lines()
+            )
             .filter { it.isNotBlank() }
             .distinct()
             .joinToString("\n")
