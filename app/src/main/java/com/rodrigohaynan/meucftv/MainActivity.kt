@@ -79,6 +79,24 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        // O Android só deixa ligar a câmera do celular com o app aberto:
+        // toda vez que o app volta para a tela, garante que ela está ligada.
+        if (
+            HubPreferences(this).isEnabled() &&
+            PhoneCameraStore(this).load().enabled
+        ) {
+            runCatching {
+                startService(
+                    Intent(this, HubService::class.java)
+                        .setAction(HubService.ACTION_ENSURE_PHONE_CAMERA)
+                        .putExtra(HubService.EXTRA_FROM_UI, true)
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -391,7 +409,8 @@ private fun MeuCftvApp() {
         recording = recording,
         talking = talking,
         talkbackCodec = config.talkbackCodec,
-        status = status
+        status = status,
+        isPhoneCamera = config.rtspPath == PhoneLiveServer.PATH
     )
 
     val liveActions = LiveActions(

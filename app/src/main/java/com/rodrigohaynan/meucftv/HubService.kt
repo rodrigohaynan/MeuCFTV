@@ -114,11 +114,11 @@ class HubService : Service() {
             if (running.get()) {
                 if (phoneRecorder == null) {
                     startForegroundCompat()
-                    startPhoneCamera(
-                        CloudStore(this).load(),
-                        File(filesDir, "dvr_outbox")
-                    )
                 }
+                startPhoneCamera(
+                    CloudStore(this).load(),
+                    File(filesDir, "dvr_outbox")
+                )
                 return START_STICKY
             }
 
@@ -202,72 +202,73 @@ class HubService : Service() {
     private fun startDvr() {
         DvrStatus.clearCameras()
         DvrStatus.recorder = ""
+        DvrStatus.uploader = ""
 
         val cloud =
             CloudStore(this).load()
 
-        if (!cloud.dvrEnabled) {
-            DvrStatus.recorder =
-                "DVR na nuvem desligado neste celular"
-            DvrStatus.uploader = ""
-            return
-        }
-
-        if (!cloud.isConfigured) {
-            DvrStatus.recorder =
-                "DVR: conecte a nuvem (Google Drive ou R2) primeiro"
-            DvrStatus.uploader = ""
-            return
-        }
-
         val outbox =
             File(filesDir, "dvr_outbox")
 
-        val cameras =
-            CameraRegistry(this)
-                .list()
-                .filter {
-                    it.recordInDvr &&
-                        it.config.isConfigured &&
-                        // a câmera do próprio celular já é gravada direto
-                        it.config.rtspPath != PhoneLiveServer.PATH
+        val cloudReady =
+            cloud.dvrEnabled && cloud.isConfigured
+
+        if (!cloud.dvrEnabled) {
+            DvrStatus.recorder =
+                "DVR na nuvem desligado neste celular"
+        } else if (!cloud.isConfigured) {
+            DvrStatus.recorder =
+                "DVR: conecte a nuvem (Google Drive ou R2) primeiro"
+        }
+
+        if (cloudReady) {
+            val cameras =
+                CameraRegistry(this)
+                    .list()
+                    .filter {
+                        it.recordInDvr &&
+                            it.config.isConfigured &&
+                            // a câmera do próprio celular já é gravada direto
+                            it.config.rtspPath != PhoneLiveServer.PATH
+                    }
+
+            val phoneEnabled =
+                PhoneCameraStore(this)
+                    .load()
+                    .enabled
+
+            if (cameras.isEmpty() && !phoneEnabled) {
+                DvrStatus.recorder =
+                    "DVR: nenhuma câmera marcada para gravar"
+            } else {
+                dvrUploader = DvrUploader(
+                    ClipStores.create(this, cloud),
+                    cloud.quotaBytes,
+                    outbox,
+                    hubInfo = { currentHubInfo() }
+                ) {
+                    DvrStatus.uploader = it
+                }.also {
+                    it.start()
                 }
 
-        val phoneEnabled =
-            PhoneCameraStore(this)
-                .load()
-                .enabled
-
-        if (cameras.isEmpty() && !phoneEnabled) {
-            DvrStatus.recorder =
-                "DVR: nenhuma câmera marcada para gravar"
-            return
-        }
-
-        dvrUploader = DvrUploader(
-            ClipStores.create(this, cloud),
-            cloud.quotaBytes,
-            outbox,
-            hubInfo = { currentHubInfo() }
-        ) {
-            DvrStatus.uploader = it
-        }.also {
-            it.start()
-        }
-
-        cameras.forEach { camera ->
-            val name = camera.config.name
-            dvrRecorders += DvrRecorder(
-                camera.config,
-                cloud,
-                outbox
-            ) {
-                DvrStatus.setCamera(name, it)
-            }.also {
-                it.start()
+                cameras.forEach { camera ->
+                    val name = camera.config.name
+                    dvrRecorders += DvrRecorder(
+                        camera.config,
+                        cloud,
+                        outbox
+                    ) {
+                        DvrStatus.setCamera(name, it)
+                    }.also {
+                        it.start()
+                    }
+                }
             }
         }
 
+        // A câmera do celular transmite ao vivo mesmo sem nuvem;
+        // os clipes só são gravados quando a nuvem está pronta.
         startPhoneCamera(
             cloud,
             outbox
@@ -278,8 +279,13 @@ class HubService : Service() {
         cloud: CloudConfig,
         outbox: File
     ) {
-        if (phoneRecorder != null) return
-        if (!cloud.dvrEnabled || !cloud.isConfigured) return
+        if (phoneRecorder != null) {
+            if (!PhoneLiveServer.isRunning) {
+                val settings = PhoneCameraStore(this).load()
+                PhoneLiveServer.start(settings.name, settings.livePassword)
+            }
+            return
+        }
 
         val settings =
             PhoneCameraStore(this).load()
@@ -316,7 +322,8 @@ class HubService : Service() {
             settings = settings,
             slug = slug,
             cloud = cloud,
-            outbox = outbox
+            outbox = outbox,
+            recordClips = cloud.dvrEnabled && cloud.isConfigured
         ) {
             DvrStatus.setCamera(label, it)
         }.also {
@@ -330,7 +337,7 @@ class HubService : Service() {
 
         // Publica na nuvem como os outros celulares acham esta câmera ao vivo.
         val json = currentHubInfo()
-        if (json != null) {
+        if (json != null && cloud.isConfigured) {
             Thread({
                 runCatching { ClipStores.create(this, cloud).putHubInfo(json) }
             }, "MeuCFTV-HubInfo").start()

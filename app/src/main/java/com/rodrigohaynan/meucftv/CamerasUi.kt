@@ -463,6 +463,33 @@ fun PhoneCameraCard(
                 }
 
                 HorizontalDivider()
+                var liveStatus by remember { mutableStateOf("") }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        liveStatus = if (PhoneLiveServer.isRunning) {
+                            "● Transmissão ao vivo ligada • ${PhoneLiveServer.viewers} assistindo"
+                        } else if (!hubEnabled) {
+                            "Transmissão ao vivo desligada: ligue o Hub"
+                        } else {
+                            "Transmissão ao vivo desligada: " +
+                                DvrStatus.summary().lines()
+                                    .firstOrNull { it.contains("(este celular)") }
+                                    ?.substringAfter(": ")
+                                    .orEmpty()
+                                    .ifBlank { "abra o app para ligar a câmera" }
+                        }
+                        kotlinx.coroutines.delay(2_000)
+                    }
+                }
+                Text(
+                    liveStatus,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (PhoneLiveServer.isRunning) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    }
+                )
                 Text("Ver ao vivo em outros celulares", style = MaterialTheme.typography.titleSmall)
                 val addresses = remember(hubEnabled) { HubNetworkInfo.addresses() }
                 Text(

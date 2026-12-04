@@ -73,7 +73,7 @@ fun RtspPlayer(
                 override fun onRtspStatusFailed(message: String?) {
                     target.post {
                         playing = false
-                        onStatus("Falha RTSP: ${message ?: "erro desconhecido"}")
+                        onStatus(friendlyRtspError(message, config))
                     }
                 }
 

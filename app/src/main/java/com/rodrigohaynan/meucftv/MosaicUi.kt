@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -135,9 +136,7 @@ fun MosaicView(
         }
 
         Text(
-            "Toque numa câmera para abrir em tela grande. No mosaico as câmeras ficam sem som " +
-                "e em qualidade econômica. As câmeras \"nuvem\" mostram o último clipe gravado " +
-                "(atraso de cerca de 1 minuto).",
+            "Toque numa câmera para abrir em tela grande. No mosaico as câmeras ficam sem som.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
@@ -206,8 +205,7 @@ private fun MosaicLiveTile(
                         if (hasSubStream && !useMain) {
                             useMain = true
                         } else {
-                            state = "Sem sinal" +
-                                (message?.take(60)?.let { ": $it" } ?: "")
+                            state = friendlyRtspError(message, config)
                         }
                     }
                 }
@@ -263,19 +261,32 @@ private fun MosaicLiveTile(
 
             if (!live) {
                 Column(
-                    modifier = Modifier.align(Alignment.Center),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(start = 8.dp, end = 8.dp, bottom = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         state,
                         color = Color.White,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 8.dp)
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        maxLines = 3,
+                        textAlign = TextAlign.Center
                     )
                     if (state != "Conectando...") {
-                        TextButton(onClick = { view?.let { start(it) } }) {
-                            Text("Tentar de novo", color = Color.White, fontSize = 12.sp)
-                        }
+                        Text(
+                            "↻ Tentar de novo",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.18f))
+                                .clickable { view?.let { start(it) } }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
                     }
                 }
             }

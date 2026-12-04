@@ -219,6 +219,30 @@ fun LineIcon(
     }
 }
 
+/** Traduz erros de conexão RTSP para mensagens curtas em português. */
+fun friendlyRtspError(message: String?, config: CameraConfig): String {
+    val text = message.orEmpty()
+    val isPhone = config.rtspPath == PhoneLiveServer.PATH
+    val isLocal = config.host == "127.0.0.1"
+    return when {
+        isPhone && isLocal ->
+            "A câmera deste celular não está transmitindo. " +
+                "Confira em Configurações > Câmera deste celular."
+        text.contains("401") || text.contains("nauthorized", ignoreCase = true) ->
+            "Usuário ou senha incorretos."
+        text.contains("ECONNREFUSED") || text.contains("refused", ignoreCase = true) ->
+            if (isPhone) "O celular de casa não está transmitindo a câmera." else "A câmera recusou a conexão."
+        text.contains("EHOSTUNREACH") || text.contains("ENETUNREACH") ||
+            text.contains("unreachable", ignoreCase = true) || text.contains("No route", ignoreCase = true) ->
+            "Sem caminho até a câmera. Fora de casa, use o Tailscale."
+        text.contains("timed out", ignoreCase = true) || text.contains("timeout", ignoreCase = true) ||
+            text.contains("after ") ->
+            "A câmera não respondeu. Ela está ligada e na mesma rede?"
+        text.isBlank() -> "Sem sinal da câmera."
+        else -> "Sem sinal da câmera."
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Vídeo com controles por cima
 // ---------------------------------------------------------------------------
@@ -359,7 +383,8 @@ class LiveState(
     val recording: Boolean,
     val talking: Boolean,
     val talkbackCodec: TalkbackCodec,
-    val status: String
+    val status: String,
+    val isPhoneCamera: Boolean = false
 )
 
 private enum class LivePanel { PTZ, TALK, SOUND }
@@ -371,7 +396,9 @@ fun LiveScreen(
     actions: LiveActions,
     player: @Composable (Modifier) -> Unit
 ) {
-    var panel by remember { mutableStateOf(LivePanel.PTZ) }
+    var panel by remember(state.isPhoneCamera) {
+        mutableStateOf(if (state.isPhoneCamera) LivePanel.SOUND else LivePanel.PTZ)
+    }
     var mosaic by remember { mutableStateOf(false) }
 
     fun setMosaic(on: Boolean) {
@@ -381,19 +408,44 @@ fun LiveScreen(
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        // Barra de câmeras (como no Yoosee) + botão do mosaico.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (mosaic) {
-                OutlinedButton(onClick = { setMosaic(false) }) { Text("▢  Uma câmera") }
-                Button(onClick = {}) { Text("▦  Mosaico") }
-            } else {
-                Button(onClick = {}) { Text("▢  Uma câmera") }
-                OutlinedButton(onClick = { setMosaic(true) }) { Text("▦  Mosaico") }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (mosaic) {
+                    Pill(
+                        text = "Todas as câmeras",
+                        selected = true,
+                        onClick = {}
+                    )
+                } else {
+                    state.cameras.forEach { camera ->
+                        Pill(
+                            text = (if (camera.config.rtspPath == PhoneLiveServer.PATH) "📱 " else "") +
+                                camera.config.name,
+                            selected = camera.id == state.selectedId,
+                            onClick = { actions.onSelectCamera(camera) }
+                        )
+                    }
+                }
             }
+
+            Pill(
+                text = if (mosaic) "▢ Uma" else "▦ Mosaico",
+                selected = false,
+                outlined = true,
+                onClick = { setMosaic(!mosaic) }
+            )
         }
 
         if (mosaic) {
@@ -406,25 +458,6 @@ fun LiveScreen(
                 onOpenRecordings = actions.onOpenRecordings
             )
             return@Column
-        }
-
-        if (state.cameras.size > 1) {
-            Row(
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                state.cameras.forEach { camera ->
-                    if (camera.id == state.selectedId) {
-                        Button(onClick = {}) { Text(camera.config.name) }
-                    } else {
-                        OutlinedButton(onClick = { actions.onSelectCamera(camera) }) {
-                            Text(camera.config.name)
-                        }
-                    }
-                }
-            }
         }
 
         Box(
@@ -473,8 +506,10 @@ fun LiveScreen(
                 .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            FunctionItem("PTZ", LiveIcon.JOYSTICK, panel == LivePanel.PTZ) { panel = LivePanel.PTZ }
-            FunctionItem("Interfone", LiveIcon.MIC, panel == LivePanel.TALK) { panel = LivePanel.TALK }
+            if (!state.isPhoneCamera) {
+                FunctionItem("PTZ", LiveIcon.JOYSTICK, panel == LivePanel.PTZ) { panel = LivePanel.PTZ }
+                FunctionItem("Interfone", LiveIcon.MIC, panel == LivePanel.TALK) { panel = LivePanel.TALK }
+            }
             FunctionItem("Nuvem", LiveIcon.CLOUD, false) { actions.onOpenRecordings() }
             FunctionItem("Som", LiveIcon.SPEAKER, panel == LivePanel.SOUND) { panel = LivePanel.SOUND }
         }
@@ -499,7 +534,14 @@ fun LiveScreen(
                 state.status,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp)
+                modifier = Modifier
+                    .padding(16.dp)
+                    .fillMaxWidth()
+                    .background(
+                        MaterialTheme.colorScheme.surfaceVariant,
+                        RoundedCornerShape(10.dp)
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }
     }
@@ -543,6 +585,43 @@ fun FullscreenLive(
             onToggleFullscreen = actions.onToggleFullscreen
         )
     }
+}
+
+@Composable
+private fun Pill(
+    text: String,
+    selected: Boolean,
+    outlined: Boolean = false,
+    onClick: () -> Unit
+) {
+    val background = when {
+        selected -> MaterialTheme.colorScheme.primary
+        outlined -> Color.Transparent
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val content = if (selected) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Text(
+        text,
+        color = content,
+        style = MaterialTheme.typography.labelLarge,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(background)
+            .then(
+                if (outlined) {
+                    Modifier.border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(50))
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    )
 }
 
 @Composable

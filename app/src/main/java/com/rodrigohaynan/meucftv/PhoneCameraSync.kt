@@ -19,7 +19,7 @@ object PhoneCameraSync {
         var changed = false
         val phone = PhoneCameraStore(context).load()
         val cloud = CloudStore(context).load()
-        val thisPhoneIsCamera = phone.enabled && cloud.dvrEnabled
+        val thisPhoneIsCamera = phone.enabled && HubPreferences(context).isEnabled()
         val cameras = registry.list()
 
         val local = cameras.firstOrNull { it.id == LOCAL_ID }

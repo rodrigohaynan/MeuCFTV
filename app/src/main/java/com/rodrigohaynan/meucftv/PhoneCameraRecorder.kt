@@ -40,6 +40,7 @@ class PhoneCameraRecorder(
     private val slug: String,
     private val cloud: CloudConfig,
     private val outbox: File,
+    private val recordClips: Boolean = true,
     private val onStatus: (String) -> Unit
 ) {
     private val running = AtomicBoolean(false)
@@ -105,14 +106,18 @@ class PhoneCameraRecorder(
             val characteristics = manager.getCameraCharacteristics(cameraId)
             val size = pickSize(characteristics)
 
-            val segmentWriter = SegmentWriter(
-                outbox = outbox,
-                slug = slug,
-                segmentSeconds = cloud.segmentSeconds.coerceIn(10, 300),
-                motionSensitivity = cloud.motionSensitivity,
-                orientationHint = settings.rotation,
-                onStatus = { onStatus(it.removePrefix("DVR: ")) }
-            )
+            val segmentWriter = if (recordClips) {
+                SegmentWriter(
+                    outbox = outbox,
+                    slug = slug,
+                    segmentSeconds = cloud.segmentSeconds.coerceIn(10, 300),
+                    motionSensitivity = cloud.motionSensitivity,
+                    orientationHint = settings.rotation,
+                    onStatus = { onStatus(it.removePrefix("DVR: ")) }
+                )
+            } else {
+                null
+            }
             writer = segmentWriter
 
             val format = MediaFormat.createVideoFormat(
@@ -160,7 +165,7 @@ class PhoneCameraRecorder(
             encoder = codec
             inputSurface = surface
 
-            if (settings.recordAudio && cloud.recordAudio) {
+            if (segmentWriter != null && settings.recordAudio && cloud.recordAudio) {
                 if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
                     startAudio(segmentWriter)
                 } else {
@@ -230,7 +235,10 @@ class PhoneCameraRecorder(
                                 builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
                             }
                             captureSession.setRepeatingRequest(builder.build(), null, handler)
-                            onStatus("gravando")
+                            onStatus(
+                                if (recordClips) "gravando e transmitindo ao vivo"
+                                else "transmitindo ao vivo (sem gravar: nuvem não configurada)"
+                            )
                         } catch (error: Exception) {
                             onStatus("falha ao iniciar captura (${error.message ?: "?"})")
                             scheduleRestart()
@@ -254,7 +262,7 @@ class PhoneCameraRecorder(
         try {
             val buffer = codec.getOutputBuffer(index)
             val activeWriter = writer
-            if (buffer != null && info.size > 0 && activeWriter != null) {
+            if (buffer != null && info.size > 0) {
                 val data = ByteArray(info.size)
                 buffer.position(info.offset)
                 buffer.get(data, 0, info.size)
@@ -267,10 +275,10 @@ class PhoneCameraRecorder(
                         track.videoCodec = RtspClient.VIDEO_CODEC_H264
                         track.sps = sps
                         track.pps = pps
-                        activeWriter.configure(track)
+                        activeWriter?.configure(track)
                     }
                 } else {
-                    activeWriter.onNalUnit(data, 0, data.size, info.presentationTimeUs)
+                    activeWriter?.onNalUnit(data, 0, data.size, info.presentationTimeUs)
                     PhoneLiveServer.onFrame(
                         data,
                         info.presentationTimeUs,
