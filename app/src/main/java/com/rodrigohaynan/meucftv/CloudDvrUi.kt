@@ -124,7 +124,8 @@ fun DvrStatusCard(hubEnabled: Boolean) {
 
 @Composable
 fun CloudSettingsCard(
-    hubEnabled: Boolean
+    hubEnabled: Boolean,
+    onChanged: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val store = remember { CloudStore(context) }
@@ -140,6 +141,7 @@ fun CloudSettingsCard(
         cloud = store.load()
         editing = false
         message = note
+        onChanged()
         if (HubPreferences(context).isEnabled()) {
             reloadDvr(context)
         }
@@ -450,10 +452,9 @@ private fun CloudSettingsForm(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            if (accessKeyId.contains("cloudflarestorage.com")) {
+            r2Problems(accountId, accessKeyId, secret, bucket).forEach { problem ->
                 Text(
-                    "Atenção: a Access Key ID é o código que aparece ao criar o token, " +
-                        "não o endereço .cloudflarestorage.com.",
+                    "⚠ $problem",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
@@ -525,6 +526,8 @@ private fun CloudSettingsForm(
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
+                enabled = current.isDrive ||
+                    r2Problems(accountId, accessKeyId, secret, bucket).isEmpty(),
                 onClick = {
                     onSave(
                         current.copy(
@@ -1052,6 +1055,36 @@ private fun dayLabel(offset: Int): String = when (offset) {
         calendar.add(Calendar.DAY_OF_YEAR, -offset)
         SimpleDateFormat("EEE, dd/MM", Locale("pt", "BR")).format(calendar.time)
     }
+}
+
+/** Confere o formato dos dados do Cloudflare R2 antes de salvar. */
+private fun r2Problems(
+    accountId: String,
+    accessKeyId: String,
+    secret: String,
+    bucket: String
+): List<String> {
+    val problems = ArrayList<String>()
+    val all = listOf(accountId, accessKeyId, secret).map { it.trim() }
+    if (all.any { it.startsWith("cfat_") || it.startsWith("cfut_") }) {
+        problems += "O \"Valor do token\" (começa com cfat_) não é usado. " +
+            "Use o ID da chave de acesso e a chave de acesso secreta."
+    }
+    val account = R2Client.normalizeAccountId(accountId)
+    if (!Regex("^[0-9a-f]{32}$").matches(account)) {
+        problems += "Account ID: 32 letras e números (0-9, a-f), " +
+            "ou a URL https://<conta>.r2.cloudflarestorage.com."
+    }
+    if (accessKeyId.trim().length != 32) {
+        problems += "Access Key ID: deve ter 32 caracteres (tem ${accessKeyId.trim().length})."
+    }
+    if (secret.trim().length != 64) {
+        problems += "Secret Access Key: deve ter 64 caracteres (tem ${secret.trim().length})."
+    }
+    if (bucket.isBlank()) {
+        problems += "Informe o nome do bucket."
+    }
+    return problems
 }
 
 private fun formatGb(value: Double): String =

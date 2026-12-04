@@ -290,6 +290,7 @@ private fun DiscoveryCard(
 @Composable
 fun PhoneCameraCard(
     hubEnabled: Boolean,
+    cloudVersion: Int = 0,
     onChanged: (PhoneCameraSettings) -> Unit,
     onStartHub: () -> Unit
 ) {
@@ -298,7 +299,7 @@ fun PhoneCameraCard(
     var saved by remember { mutableStateOf(store.load()) }
     var draft by remember { mutableStateOf(saved) }
     var message by remember { mutableStateOf("") }
-    val cloud = remember(saved, hubEnabled) { CloudStore(context).load() }
+    val cloud = remember(saved, hubEnabled, cloudVersion) { CloudStore(context).load() }
 
     fun hasCamera() =
         context.checkSelfPermission(Manifest.permission.CAMERA) ==

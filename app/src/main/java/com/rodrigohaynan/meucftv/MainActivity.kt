@@ -96,6 +96,7 @@ private fun MeuCftvApp() {
     var selectedCameraId by remember { mutableStateOf(registry.selected()?.id) }
     var config by remember { mutableStateOf(store.load()) }
     var liveHd by remember { mutableStateOf(true) }
+    var cloudVersion by remember { mutableStateOf(0) }
     var phoneCamera by remember { mutableStateOf(PhoneCameraStore(context).load()) }
     var fullscreen by remember { mutableStateOf(false) }
     var tab by remember {
@@ -686,6 +687,7 @@ private fun MeuCftvApp() {
 
                         PhoneCameraCard(
                             hubEnabled = hubEnabled,
+                            cloudVersion = cloudVersion,
                             onChanged = { settings ->
                                 phoneCamera = settings
                                 reloadHubDvr()
@@ -694,7 +696,8 @@ private fun MeuCftvApp() {
                         )
 
                         CloudSettingsCard(
-                            hubEnabled = hubEnabled
+                            hubEnabled = hubEnabled,
+                            onChanged = { cloudVersion += 1 }
                         )
 
                         if (status.isNotBlank()) {
