@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         volumeControlStream = AudioManager.STREAM_MUSIC
+        RemoteAccess.appContext = applicationContext
         BuildConfigVersion.name = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
         }.getOrNull().orEmpty()
@@ -814,6 +815,8 @@ private fun MeuCftvApp() {
                             hubEnabled = hubEnabled,
                             onChanged = { cloudVersion += 1 }
                         )
+
+                        RemoteAccessCard(hubEnabled = hubEnabled)
 
                         if (status.isNotBlank()) {
                             Text(

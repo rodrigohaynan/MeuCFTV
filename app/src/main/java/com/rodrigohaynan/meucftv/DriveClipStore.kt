@@ -246,19 +246,18 @@ class DriveClipStore(private val context: Context) : ClipStore {
         return "Conectado: $email • $cameras câmera(s) com gravações$free"
     }
 
-    override fun putHubInfo(json: String) {
-        val root = rootFolder(create = true) ?: return
-        val existing = listFiles(
-            "name='$HUB_FILE' and '$root' in parents and trashed=false",
-            "files(id,name)"
-        ).firstOrNull()?.optString("id")
+    override fun putHubInfo(json: String) = putText(HUB_FILE, json)
 
-        val id = existing ?: JSONObject(
+    override fun getHubInfo(): String? = getText(HUB_FILE)
+
+    override fun putText(name: String, text: String) {
+        val root = rootFolder(create = true) ?: return
+        val id = fileCache[name] ?: findRootFile(root, name) ?: JSONObject(
             call(
                 "POST",
                 "$API/files?fields=id",
                 JSONObject()
-                    .put("name", HUB_FILE)
+                    .put("name", name)
                     .put("mimeType", "application/json")
                     .put("parents", org.json.JSONArray().put(root))
                     .toString()
@@ -266,26 +265,39 @@ class DriveClipStore(private val context: Context) : ClipStore {
                 "application/json; charset=UTF-8"
             ).body
         ).getString("id")
+        fileCache[name] = id
 
         // HttpURLConnection não tem PATCH: o Google aceita o "override".
-        call(
+        val response = call(
             "POST",
             "$UPLOAD_API/files/$id?uploadType=media",
-            json.toByteArray(Charsets.UTF_8),
+            text.toByteArray(Charsets.UTF_8),
             "application/json",
-            mapOf("X-HTTP-Method-Override" to "PATCH")
+            mapOf("X-HTTP-Method-Override" to "PATCH"),
+            allowError = true
         )
+        if (response.code == 404) {
+            fileCache.remove(name)
+            putText(name, text)
+        } else if (response.code !in 200..299) {
+            throw IOException("Drive recusou $name (HTTP ${response.code})")
+        }
     }
 
-    override fun getHubInfo(): String? {
+    override fun getText(name: String): String? {
         val root = rootFolder(create = false) ?: return null
-        val id = listFiles(
-            "name='$HUB_FILE' and '$root' in parents and trashed=false",
-            "files(id,name)"
-        ).firstOrNull()?.optString("id") ?: return null
+        val id = fileCache[name] ?: findRootFile(root, name) ?: return null
+        fileCache[name] = id
         val response = call("GET", "$API/files/$id?alt=media", allowError = true)
+        if (response.code == 404) fileCache.remove(name)
         return if (response.code in 200..299) response.body else null
     }
+
+    private fun findRootFile(root: String, name: String): String? =
+        listFiles(
+            "name='$name' and '$root' in parents and trashed=false",
+            "files(id,name)"
+        ).firstOrNull()?.optString("id")?.takeIf { it.isNotBlank() }
 
     // ---------- Pastas ----------
 
@@ -418,6 +430,7 @@ class DriveClipStore(private val context: Context) : ClipStore {
         private const val HUB_FILE = "hub.json"
 
         private val folderCache = ConcurrentHashMap<String, String>()
+        private val fileCache = ConcurrentHashMap<String, String>()
 
         fun clearCache() = folderCache.clear()
     }

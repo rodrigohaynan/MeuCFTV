@@ -223,13 +223,16 @@ fun LineIcon(
 fun friendlyRtspError(message: String?, config: CameraConfig): String {
     val text = message.orEmpty()
     val isPhone = config.rtspPath == PhoneLiveServer.PATH
-    val isLocal = config.host == "127.0.0.1"
+    val viaTunnel = config.host == "127.0.0.1" && RemoteAccess.isTunnelPort(config.rtspPort)
+    val isLocal = config.host == "127.0.0.1" && !viaTunnel
     return when {
         isPhone && isLocal ->
             "A câmera deste celular não está transmitindo. " +
                 "Confira em Configurações > Câmera deste celular."
         text.contains("401") || text.contains("nauthorized", ignoreCase = true) ->
             "Usuário ou senha incorretos."
+        viaTunnel ->
+            "Sem resposta pelo acesso remoto. " + RemoteAccess.status
         text.contains("ECONNREFUSED") || text.contains("refused", ignoreCase = true) ->
             if (isPhone) "O celular de casa não está transmitindo a câmera." else "A câmera recusou a conexão."
         text.contains("EHOSTUNREACH") || text.contains("ENETUNREACH") ||

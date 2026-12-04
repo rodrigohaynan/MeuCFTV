@@ -26,6 +26,11 @@ import kotlin.math.min
 class TalkbackClient(
     private val config: CameraConfig
 ) {
+    // Em casa: a câmera; fora de casa: o túnel do acesso remoto.
+    private val endpoint: Pair<String, Int> by lazy {
+        RemoteAccess.routeAny(config.host, config.rtspPort)
+    }
+
     private val running = AtomicBoolean(false)
 
     @Volatile
@@ -106,8 +111,8 @@ class TalkbackClient(
             tcpNoDelay = true
             connect(
                 InetSocketAddress(
-                    config.host,
-                    config.rtspPort
+                    endpoint.first,
+                    endpoint.second
                 ),
                 CONNECT_TIMEOUT_MS
             )
@@ -506,8 +511,8 @@ class TalkbackClient(
         try {
             resetSocket.connect(
                 InetSocketAddress(
-                    config.host,
-                    config.rtspPort
+                    endpoint.first,
+                    endpoint.second
                 ),
                 CONNECT_TIMEOUT_MS
             )

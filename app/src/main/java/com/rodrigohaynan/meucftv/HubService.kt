@@ -204,6 +204,9 @@ class HubService : Service() {
 
         startDvr()
 
+        // Acesso remoto: atende celulares fora de casa (sem Tailscale).
+        RemoteAccessHost.start(this) { PhoneCameraStore(this).load().name }
+
         updateNotification()
     }
 
@@ -375,6 +378,7 @@ class HubService : Service() {
         return (
             listOf(
                 "Versão do app: $version",
+                "Acesso remoto: ${RemoteAccessHost.status}",
                 head,
                 "Marcadas para gravar: " + recording.ifBlank { "nenhuma câmera IP" },
                 mic
@@ -411,6 +415,8 @@ class HubService : Service() {
 
     private fun stopHub() {
         running.set(false)
+
+        RemoteAccessHost.stop()
 
         stopDvr()
 

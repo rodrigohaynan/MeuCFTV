@@ -30,6 +30,10 @@ interface ClipStore {
     /** Como achar o celular Hub ao vivo (JSON pequeno, privado na nuvem do usuário). */
     fun putHubInfo(json: String)
     fun getHubInfo(): String?
+
+    /** Arquivinhos de texto na raiz (ex.: convites do acesso remoto). */
+    fun putText(name: String, text: String)
+    fun getText(name: String): String?
 }
 
 object ClipStores {
@@ -99,6 +103,12 @@ class R2ClipStore(cloud: CloudConfig) : ClipStore {
     }
 
     override fun getHubInfo(): String? = client.getText(HUB_KEY)
+
+    override fun putText(name: String, text: String) {
+        client.putBytes(DvrKeys.ROOT + name, text.toByteArray(Charsets.UTF_8), "application/json")
+    }
+
+    override fun getText(name: String): String? = client.getText(DvrKeys.ROOT + name)
 
     companion object {
         private const val HUB_KEY = "${DvrKeys.ROOT}_hub.json"

@@ -5,6 +5,15 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+
+## v0.15.0 — acesso remoto (fora de casa) sem Tailscale
+
+- O celular que assiste se liga direto ao celular Hub pela internet (WebRTC, como chamada de vídeo). O convite passa por um arquivinho na nuvem do usuário (R2 ou Drive) — sem servidor próprio.
+- Em casa a conexão continua direta. Fora de casa, ao vivo, mosaico, som, PTZ e interfone passam por um túnel até o Hub, que repassa para as câmeras da rede de casa.
+- Configurações > Acesso remoto: liga/desliga, mostra a situação e tem **Testar acesso remoto** (desligue o Wi‑Fi para simular a rua).
+- Requisitos: Hub ligado com internet, mesma nuvem nos dois celulares, os dois na v0.15.0.
+- Limite conhecido: se a operadora bloquear a ligação direta, ainda não há retransmissor (próxima etapa: Cloudflare TURN).
+
 ## v0.14.1 — gravação parada sem aviso e som
 
 - Corrigido: "Colar acesso" no celular Hub desligava "Gravar neste celular" e a gravação parava sem aviso. Agora a gravação continua ligada.

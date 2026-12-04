@@ -11,8 +11,13 @@ android {
         applicationId = "com.rodrigohaynan.meucftv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 35
-        versionName = "0.14.1"
+        versionCode = 36
+        versionName = "0.15.0"
+
+        // Só celulares ARM (todos os atuais): deixa o APK menor com o WebRTC.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     // Assinatura fixa: o GitHub Actions cria este arquivo a partir do segredo
@@ -57,6 +62,9 @@ android {
 }
 
 dependencies {
+    // Acesso remoto (conexão direta entre os celulares, como chamada de vídeo).
+    implementation("io.getstream:stream-webrtc-android:1.3.8")
+
     val composeBom = platform("androidx.compose:compose-bom:2026.02.01")
 
     implementation(composeBom)

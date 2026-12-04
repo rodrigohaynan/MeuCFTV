@@ -36,8 +36,10 @@ object HubStatusProbe {
 
     fun fetch(host: String, password: String, port: Int = PhoneLiveServer.PORT): Result =
         try {
+            // Fora de casa, pergunta pelo acesso remoto.
+            val (routeHost, routePort) = RemoteAccess.routeAny(host, port)
             Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, port), 2_500)
+                socket.connect(InetSocketAddress(routeHost, routePort), 2_500)
                 socket.soTimeout = 4_000
                 val auth = Base64.getEncoder()
                     .encodeToString("${PhoneLiveServer.USER}:$password".toByteArray(Charsets.UTF_8))

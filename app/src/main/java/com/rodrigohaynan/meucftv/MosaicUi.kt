@@ -223,8 +223,14 @@ private fun MosaicLiveTile(
     // Com som ligado usa o stream principal: o econômico das Yoosee pode vir sem áudio.
     val tilePath = if (hasSubStream && !useMain && !audioOn) "/onvif2" else config.rtspPath
 
+    val context = LocalContext.current
     key(config.host, config.rtspPort, tilePath, config.password, audioOn) {
         var view by remember { mutableStateOf<RtspSurfaceView?>(null) }
+        // Em casa direto; fora de casa pelo acesso remoto.
+        var routed by remember { mutableStateOf<CameraConfig?>(null) }
+        LaunchedEffect(Unit) {
+            routed = withContext(Dispatchers.IO) { RemoteAccess.routeConfig(context, config) }
+        }
         var live by remember { mutableStateOf(false) }
         var state by remember { mutableStateOf("Conectando...") }
 
@@ -253,7 +259,7 @@ private fun MosaicLiveTile(
                         if (hasSubStream && !useMain) {
                             useMain = true
                         } else {
-                            state = friendlyRtspError(message, config)
+                            state = friendlyRtspError(message, routed ?: config)
                         }
                     }
                 }
@@ -266,8 +272,9 @@ private fun MosaicLiveTile(
             })
 
             val normalizedPath = if (tilePath.startsWith("/")) tilePath else "/$tilePath"
+            val via = routed ?: config
             target.init(
-                uri = Uri.parse("rtsp://${config.host}:${config.rtspPort}$normalizedPath"),
+                uri = Uri.parse("rtsp://${via.host}:${via.rtspPort}$normalizedPath"),
                 username = config.rtspUser.ifBlank { null },
                 password = config.password.ifBlank { null },
                 userAgent = "MeuCFTV-mosaico",
@@ -287,21 +294,24 @@ private fun MosaicLiveTile(
         }
 
         // Se o stream econômico não mostrar imagem em 12 s, tenta o principal.
-        LaunchedEffect(Unit) {
+        LaunchedEffect(routed != null) {
+            if (routed == null) return@LaunchedEffect
             delay(12_000)
             if (!live && hasSubStream && !useMain) useMain = true
         }
 
         Box(modifier = modifier.clickable(onClick = onClick)) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    RtspSurfaceView(ctx).also { rtspView ->
-                        view = rtspView
-                        start(rtspView)
+            if (routed != null) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        RtspSurfaceView(ctx).also { rtspView ->
+                            view = rtspView
+                            start(rtspView)
+                        }
                     }
-                }
-            )
+                )
+            }
 
             Box(modifier = Modifier.align(Alignment.BottomStart)) {
                 TileLabel(config.name, if (live) "● ao vivo" else "")

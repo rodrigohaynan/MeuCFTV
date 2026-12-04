@@ -14,6 +14,11 @@ import java.time.Instant
 class OnvifClient(
     private val config: CameraConfig
 ) {
+    // Em casa: a câmera; fora de casa: o túnel do acesso remoto.
+    private val endpoint: Pair<String, Int> by lazy {
+        RemoteAccess.routeAny(config.host, config.onvifPort)
+    }
+
     @Volatile
     private var session: Session? = null
 
@@ -78,7 +83,7 @@ class OnvifClient(
 
     private fun createSession(): Session {
         val deviceUrl =
-            "http://${config.host}:${config.onvifPort}/onvif/device_service"
+            "http://${endpoint.first}:${endpoint.second}/onvif/device_service"
 
         val capabilitiesXml = postSoap(
             url = deviceUrl,
@@ -264,7 +269,7 @@ class OnvifClient(
         }.getOrNull()
             ?: fallbackPath
 
-        return "http://${config.host}:${config.onvifPort}$path"
+        return "http://${endpoint.first}:${endpoint.second}$path"
     }
 
     private fun xmlEscape(value: String): String =
