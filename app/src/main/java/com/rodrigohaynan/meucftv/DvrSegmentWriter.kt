@@ -81,11 +81,29 @@ internal class SegmentWriter(
     var framesWritten = 0L
         private set
 
-    var description = ""
-        private set
+    val description: String
+        get() = videoLabel.ifBlank { "detectando vídeo" } + audioLabel
 
+    // Codec e parâmetros do vídeo. As Yoosee mandam H.265 mas o SDP nem sempre
+    // diz isso direito, então o codec é descoberto pelos próprios quadros.
+    private enum class VideoCodec { UNKNOWN, AVC, HEVC }
+
+    private var codec = VideoCodec.UNKNOWN
+    private var hevcVps: ByteArray? = null
+    private var hevcSps: ByteArray? = null
+    private var hevcPps: ByteArray? = null
+    private var avcSps: ByteArray? = null
+    private var avcPps: ByteArray? = null
+    private var seenVps: ByteArray? = null
+    private var seenHevcSps: ByteArray? = null
+    private var seenHevcPps: ByteArray? = null
+    private var seenAvcSps: ByteArray? = null
+    private var seenAvcPps: ByteArray? = null
     private var format: MediaFormat? = null
-    private var isH265 = false
+    private var formatKey = ""
+    private var segmentFormatKey = ""
+    private var videoLabel = ""
+    private var audioLabel = ""
 
     private var muxer: MediaMuxer? = null
     private var track = -1
@@ -98,7 +116,6 @@ internal class SegmentWriter(
     // Quadro de vídeo sendo montado.
     private val pending = ByteArrayOutputStream(256 * 1024)
     private var pendingTimestampUs = Long.MIN_VALUE
-    private var pendingKey = false
 
     // Movimento.
     private val motion = MotionDetector(motionSensitivity)
@@ -120,41 +137,23 @@ internal class SegmentWriter(
     private var segmentStartWallUs = 0L
     private val encoderInfo = MediaCodec.BufferInfo()
 
+    /** Dicas do SDP (ou do codificador do celular). Os quadros podem corrigir depois. */
     @Synchronized
     fun configure(video: RtspClient.VideoTrack) {
-        isH265 = video.videoCodec == RtspClient.VIDEO_CODEC_H265
+        val sps = video.sps
+        val pps = video.pps
+        val vps = video.vps
 
-        val sps = video.sps ?: throw IOException("A câmera não enviou SPS no SDP")
-        val pps = video.pps ?: throw IOException("A câmera não enviou PPS no SDP")
-
-        val size = runCatching {
-            VideoCodecUtils.getWidthHeightFromArray(sps, 0, sps.size, isH265)
-        }.getOrNull() ?: Pair(1920, 1080)
-
-        format = if (isH265) {
-            val vps = video.vps ?: throw IOException("A câmera não enviou VPS no SDP")
-            MediaFormat.createVideoFormat(
-                MediaFormat.MIMETYPE_VIDEO_HEVC,
-                size.first,
-                size.second
-            ).apply {
-                setByteBuffer(
-                    "csd-0",
-                    ByteBuffer.wrap(withStartCode(vps) + withStartCode(sps) + withStartCode(pps))
-                )
-            }
-        } else {
-            MediaFormat.createVideoFormat(
-                MediaFormat.MIMETYPE_VIDEO_AVC,
-                size.first,
-                size.second
-            ).apply {
-                setByteBuffer("csd-0", ByteBuffer.wrap(withStartCode(sps)))
-                setByteBuffer("csd-1", ByteBuffer.wrap(withStartCode(pps)))
-            }
+        if (video.videoCodec == RtspClient.VIDEO_CODEC_H265 && vps != null && sps != null && pps != null) {
+            hevcVps = withStartCode(vps)
+            hevcSps = withStartCode(sps)
+            hevcPps = withStartCode(pps)
+            if (codec == VideoCodec.UNKNOWN) codec = VideoCodec.HEVC
+        } else if (video.videoCodec == RtspClient.VIDEO_CODEC_H264 && sps != null && pps != null) {
+            avcSps = withStartCode(sps)
+            avcPps = withStartCode(pps)
+            if (codec == VideoCodec.UNKNOWN) codec = VideoCodec.AVC
         }
-
-        description = "${if (isH265) "H.265" else "H.264"} ${size.first}x${size.second}"
     }
 
     @Synchronized
@@ -162,6 +161,7 @@ internal class SegmentWriter(
         releaseEncoder()
         audioMode = AudioMode.NONE
         audioFormat = null
+        audioLabel = ""
         if (!enabled || audio == null) return
 
         audioSampleRate = audio.sampleRateHz.takeIf { it > 0 } ?: 8_000
@@ -227,25 +227,27 @@ internal class SegmentWriter(
             AudioMode.ULAW, AudioMode.ALAW -> "G.711→AAC"
             AudioMode.NONE -> ""
         }
-        description += " + áudio $codecName"
+        audioLabel = " + áudio $codecName"
     }
 
     @Synchronized
     fun onNalUnit(data: ByteArray, offset: Int, length: Int, timestampUs: Long) {
-        if (format == null) return
-
         if (pendingTimestampUs != Long.MIN_VALUE && timestampUs != pendingTimestampUs) {
             flushFrame()
         }
 
         if (pending.size() == 0) {
             pendingTimestampUs = timestampUs
-            pendingKey = false
         }
 
-        val key = VideoCodecUtils.isAnyKeyFrame(data, offset, length, isH265)
-        appendWithoutParameterSets(data, offset, length)
-        if (key) pendingKey = true
+        for (range in nalRanges(data, offset, length)) {
+            val start = range[0]
+            val end = range[1]
+            if (end <= start) continue
+            inspectNal(data, start, end)
+            pending.write(START_CODE)
+            pending.write(data, start, end - start)
+        }
     }
 
     @Synchronized
@@ -282,18 +284,44 @@ internal class SegmentWriter(
             return
         }
 
-        val sample = pending.toByteArray()
+        val raw = pending.toByteArray()
         val timestampUs = pendingTimestampUs
-        val key = pendingKey
         pending.reset()
         pendingTimestampUs = Long.MIN_VALUE
-        pendingKey = false
 
-        writeSample(sample, timestampUs, key)
+        if (codec == VideoCodec.UNKNOWN) return
+
+        val out = ByteArrayOutputStream(raw.size)
+        var key = false
+        for (range in nalRanges(raw, 0, raw.size)) {
+            val start = range[0]
+            val end = range[1]
+            if (end <= start) continue
+            val header = raw[start].toInt() and 0xFF
+            if (codec == VideoCodec.HEVC) {
+                val type = (header shr 1) and 0x3F
+                if (type in 32..35) continue // VPS, SPS, PPS, AUD
+                if (type in 16..21) key = true
+            } else {
+                val type = header and 0x1F
+                if (type == 7 || type == 8 || type == 9) continue // SPS, PPS, AUD
+                if (type == 5) key = true
+            }
+            out.write(START_CODE)
+            out.write(raw, start, end - start)
+        }
+
+        if (out.size() == 0) return
+        writeSample(out.toByteArray(), timestampUs, key)
     }
 
     private fun writeSample(sample: ByteArray, timestampUs: Long, key: Boolean) {
-        val fmt = format ?: return
+        val fmt = currentFormat() ?: return
+
+        if (muxer != null && segmentFormatKey != formatKey) {
+            // Parâmetros do vídeo mudaram: fecha o clipe e abre outro.
+            finishSegment()
+        }
 
         if (muxer != null) {
             val elapsedUs = timestampUs - segmentStartUs
@@ -362,6 +390,7 @@ internal class SegmentWriter(
         newMuxer.start()
 
         muxer = newMuxer
+        segmentFormatKey = formatKey
         partFile = part
         finalFile = target
         segmentStartUs = timestampUs
@@ -490,49 +519,126 @@ internal class SegmentWriter(
 
     // ---------- Vídeo ----------
 
-    /** Remove SPS/PPS/VPS/AUD do quadro (já estão no cabeçalho do MP4). */
-    private fun appendWithoutParameterSets(data: ByteArray, offset: Int, length: Int) {
+    /** Guarda os parâmetros do vídeo e descobre se é H.264 ou H.265. */
+    private fun inspectNal(data: ByteArray, start: Int, end: Int) {
+        if (end - start < 2) return
+        val header = data[start].toInt() and 0xFF
+
+        when ((header shr 1) and 0x3F) {
+            32 -> seenVps = START_CODE + data.copyOfRange(start, end)
+            33 -> seenHevcSps = START_CODE + data.copyOfRange(start, end)
+            34 -> seenHevcPps = START_CODE + data.copyOfRange(start, end)
+        }
+        when (header and 0x1F) {
+            7 -> seenAvcSps = START_CODE + data.copyOfRange(start, end)
+            8 -> seenAvcPps = START_CODE + data.copyOfRange(start, end)
+        }
+
+        val vps = seenVps
+        val hevcSpsSeen = seenHevcSps
+        val hevcPpsSeen = seenHevcPps
+        if (vps != null && hevcSpsSeen != null && hevcPpsSeen != null) {
+            hevcVps = vps
+            hevcSps = hevcSpsSeen
+            hevcPps = hevcPpsSeen
+            codec = VideoCodec.HEVC
+            return
+        }
+
+        val avcSpsSeen = seenAvcSps
+        val avcPpsSeen = seenAvcPps
+        if (codec != VideoCodec.HEVC && avcSpsSeen != null && avcPpsSeen != null) {
+            avcSps = avcSpsSeen
+            avcPps = avcPpsSeen
+            codec = VideoCodec.AVC
+        }
+    }
+
+    /** MediaFormat do codec atual (refeito quando os parâmetros mudam). */
+    private fun currentFormat(): MediaFormat? {
+        when (codec) {
+            VideoCodec.UNKNOWN -> return null
+
+            VideoCodec.HEVC -> {
+                val vps = hevcVps ?: return null
+                val sps = hevcSps ?: return null
+                val pps = hevcPps ?: return null
+                val key = "H:${vps.contentHashCode()}:${sps.contentHashCode()}:${pps.contentHashCode()}"
+                if (key == formatKey && format != null) return format
+                val size = dimensions(sps, true)
+                format = MediaFormat.createVideoFormat(
+                    MediaFormat.MIMETYPE_VIDEO_HEVC,
+                    size.first,
+                    size.second
+                ).apply {
+                    setByteBuffer("csd-0", ByteBuffer.wrap(vps + sps + pps))
+                }
+                formatKey = key
+                videoLabel = "H.265 ${size.first}x${size.second}"
+            }
+
+            VideoCodec.AVC -> {
+                val sps = avcSps ?: return null
+                val pps = avcPps ?: return null
+                val key = "A:${sps.contentHashCode()}:${pps.contentHashCode()}"
+                if (key == formatKey && format != null) return format
+                val size = dimensions(sps, false)
+                format = MediaFormat.createVideoFormat(
+                    MediaFormat.MIMETYPE_VIDEO_AVC,
+                    size.first,
+                    size.second
+                ).apply {
+                    setByteBuffer("csd-0", ByteBuffer.wrap(sps))
+                    setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+                }
+                formatKey = key
+                videoLabel = "H.264 ${size.first}x${size.second}"
+            }
+        }
+        return format
+    }
+
+    private fun dimensions(sps: ByteArray, h265: Boolean): Pair<Int, Int> {
+        val withCode = runCatching {
+            VideoCodecUtils.getWidthHeightFromArray(sps, 0, sps.size, h265)
+        }.getOrNull()
+        if (withCode != null && withCode.first > 0 && withCode.second > 0) return withCode
+        val withoutCode = runCatching {
+            VideoCodecUtils.getWidthHeightFromArray(sps, 4, sps.size - 4, h265)
+        }.getOrNull()
+        if (withoutCode != null && withoutCode.first > 0 && withoutCode.second > 0) return withoutCode
+        return Pair(1920, 1080)
+    }
+
+    /** Posições [início do cabeçalho, fim] de cada NAL (Annex-B). */
+    private fun nalRanges(data: ByteArray, offset: Int, length: Int): List<IntArray> {
         val end = offset + length
-        val starts = ArrayList<Int>()
+        val starts = ArrayList<IntArray>() // [posição do código, tamanho do código]
         var i = offset
         while (i + 3 <= end) {
             if (data[i].toInt() == 0 && data[i + 1].toInt() == 0 &&
                 (data[i + 2].toInt() == 1 ||
                     (i + 4 <= end && data[i + 2].toInt() == 0 && data[i + 3].toInt() == 1))
             ) {
-                starts += i
-                i += if (data[i + 2].toInt() == 1) 3 else 4
+                val codeLength = if (data[i + 2].toInt() == 1) 3 else 4
+                starts += intArrayOf(i, codeLength)
+                i += codeLength
             } else {
                 i++
             }
         }
 
         if (starts.isEmpty()) {
-            pending.write(START_CODE)
-            pending.write(data, offset, length)
-            return
+            return listOf(intArrayOf(offset, end))
         }
 
+        val ranges = ArrayList<IntArray>(starts.size)
         for (index in starts.indices) {
-            val nalStart = starts[index]
-            val nalEnd = if (index + 1 < starts.size) starts[index + 1] else end
-            val prefix = if (data[nalStart + 2].toInt() == 1) 3 else 4
-            val headerPos = nalStart + prefix
-            if (headerPos >= nalEnd) continue
-
-            val header = data[headerPos].toInt() and 0xFF
-            val skip = if (isH265) {
-                val type = (header shr 1) and 0x3F
-                type in 32..35 // VPS, SPS, PPS, AUD
-            } else {
-                val type = header and 0x1F
-                type == 7 || type == 8 || type == 9 // SPS, PPS, AUD
-            }
-            if (skip) continue
-
-            pending.write(START_CODE)
-            pending.write(data, headerPos, nalEnd - headerPos)
+            val headerStart = starts[index][0] + starts[index][1]
+            val nalEnd = if (index + 1 < starts.size) starts[index + 1][0] else end
+            ranges += intArrayOf(headerStart, nalEnd)
         }
+        return ranges
     }
 
     private fun clock(): String =

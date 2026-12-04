@@ -127,6 +127,33 @@ class DvrRecorder(
 
         var socket: Socket? = null
 
+        // O SDP lido pela biblioteca nem sempre identifica o áudio das Yoosee
+        // (ex.: G.711 sem rtpmap). O mesmo leitor da gravação manual acerta.
+        val probedAudio: RtspClient.AudioTrack? = if (cloud.recordAudio) {
+            runCatching {
+                RtspSdpProbe.probe(camera.copy(rtspPath = streamPath())).audio
+            }.getOrNull()?.let { audio ->
+                val codec = when (audio.codec) {
+                    RtspSdpProbe.AudioCodec.AAC -> RtspClient.AUDIO_CODEC_AAC
+                    RtspSdpProbe.AudioCodec.PCMU -> RtspClient.AUDIO_CODEC_G711_ULAW
+                    RtspSdpProbe.AudioCodec.PCMA -> RtspClient.AUDIO_CODEC_G711_ALAW
+                    RtspSdpProbe.AudioCodec.UNKNOWN -> -1
+                }
+                if (codec < 0) {
+                    null
+                } else {
+                    RtspClient.AudioTrack().also { track ->
+                        track.audioCodec = codec
+                        track.sampleRateHz = audio.sampleRate
+                        track.channels = audio.channels
+                        track.config = audio.codecConfig
+                    }
+                }
+            }
+        } else {
+            null
+        }
+
         try {
             onStatus("DVR: conectando em ${camera.host}${streamPath()}")
 
@@ -140,7 +167,7 @@ class DvrRecorder(
                     val video = sdpInfo.videoTrack
                         ?: throw IOException("A câmera não retornou trilha de vídeo")
                     writer.configure(video)
-                    writer.configureAudio(sdpInfo.audioTrack, cloud.recordAudio)
+                    writer.configureAudio(probedAudio ?: sdpInfo.audioTrack, cloud.recordAudio)
                     lastFrameAt.set(SystemClock.elapsedRealtime())
                     onStatus("DVR: gravando ${writer.description}")
                 }
