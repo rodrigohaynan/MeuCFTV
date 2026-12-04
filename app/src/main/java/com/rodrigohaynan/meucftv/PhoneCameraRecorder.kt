@@ -262,6 +262,7 @@ class PhoneCameraRecorder(
                 if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
                     val (sps, pps) = splitParameterSets(data)
                     if (sps != null && pps != null) {
+                        PhoneLiveServer.setParameterSets(sps, pps)
                         val track = RtspClient.VideoTrack()
                         track.videoCodec = RtspClient.VIDEO_CODEC_H264
                         track.sps = sps
@@ -270,6 +271,11 @@ class PhoneCameraRecorder(
                     }
                 } else {
                     activeWriter.onNalUnit(data, 0, data.size, info.presentationTimeUs)
+                    PhoneLiveServer.onFrame(
+                        data,
+                        info.presentationTimeUs,
+                        (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                    )
                 }
             }
         } catch (error: Exception) {

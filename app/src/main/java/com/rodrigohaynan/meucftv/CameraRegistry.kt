@@ -158,20 +158,32 @@ data class PhoneCameraSettings(
     val useFrontLens: Boolean = false,
     val rotation: Int = 0,
     val highQuality: Boolean = true,
-    val recordAudio: Boolean = true
+    val recordAudio: Boolean = true,
+    /** Senha para ver esta câmera ao vivo em outros celulares (usuário admin). */
+    val livePassword: String = ""
 )
 
 class PhoneCameraStore(context: Context) {
     private val prefs =
         context.getSharedPreferences("meucftv_phone_camera", Context.MODE_PRIVATE)
 
-    fun load(): PhoneCameraSettings = PhoneCameraSettings(
+    fun load(): PhoneCameraSettings {
+        var livePassword = prefs.getString("live_password", null)
+        if (livePassword.isNullOrBlank()) {
+            livePassword = (100_000 + kotlin.random.Random.nextInt(900_000)).toString()
+            prefs.edit().putString("live_password", livePassword).apply()
+        }
+        return loadWith(livePassword)
+    }
+
+    private fun loadWith(livePassword: String): PhoneCameraSettings = PhoneCameraSettings(
         enabled = prefs.getBoolean("enabled", false),
         name = prefs.getString("name", "Celular") ?: "Celular",
         useFrontLens = prefs.getBoolean("front", false),
         rotation = prefs.getInt("rotation", 0),
         highQuality = prefs.getBoolean("high_quality", true),
-        recordAudio = prefs.getBoolean("audio", true)
+        recordAudio = prefs.getBoolean("audio", true),
+        livePassword = livePassword
     )
 
     fun save(settings: PhoneCameraSettings) {

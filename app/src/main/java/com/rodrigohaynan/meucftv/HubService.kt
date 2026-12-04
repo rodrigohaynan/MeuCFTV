@@ -228,7 +228,9 @@ class HubService : Service() {
                 .list()
                 .filter {
                     it.recordInDvr &&
-                        it.config.isConfigured
+                        it.config.isConfigured &&
+                        // a câmera do próprio celular já é gravada direto
+                        it.config.rtspPath != PhoneLiveServer.PATH
                 }
 
         val phoneEnabled =
@@ -297,6 +299,7 @@ class HubService : Service() {
         val usedSlugs =
             CameraRegistry(this)
                 .list()
+                .filter { it.config.rtspPath != PhoneLiveServer.PATH }
                 .map { cameraSlug(it.config.name) }
                 .toSet()
 
@@ -318,6 +321,11 @@ class HubService : Service() {
         }.also {
             it.start()
         }
+
+        PhoneLiveServer.start(
+            settings.name,
+            settings.livePassword
+        )
     }
 
     private fun stopDvr() {
@@ -326,6 +334,7 @@ class HubService : Service() {
 
         phoneRecorder?.stop()
         phoneRecorder = null
+        PhoneLiveServer.stop()
 
         dvrUploader?.stop()
         dvrUploader = null

@@ -171,7 +171,10 @@ private fun MosaicLiveTile(
 ) {
     val config = camera.config
     val path = config.rtspPath.trim().trim('/').lowercase()
-    val tilePath = if (path == "onvif1" || path == "onvif2") "/onvif2" else config.rtspPath
+    val hasSubStream = path == "onvif1" || path == "onvif2"
+    // Tenta o stream econômico; se a câmera recusar, usa o principal.
+    var useMain by remember(config.host, config.rtspPath) { mutableStateOf(false) }
+    val tilePath = if (hasSubStream && !useMain) "/onvif2" else config.rtspPath
 
     key(config.host, config.rtspPort, tilePath, config.password) {
         var view by remember { mutableStateOf<RtspSurfaceView?>(null) }
@@ -200,7 +203,12 @@ private fun MosaicLiveTile(
                 override fun onRtspStatusFailed(message: String?) {
                     target.post {
                         live = false
-                        state = "Sem sinal"
+                        if (hasSubStream && !useMain) {
+                            useMain = true
+                        } else {
+                            state = "Sem sinal" +
+                                (message?.take(60)?.let { ": $it" } ?: "")
+                        }
                     }
                 }
 
@@ -252,7 +260,12 @@ private fun MosaicLiveTile(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(state, color = Color.White, fontSize = 12.sp)
+                    Text(
+                        state,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
                     if (state != "Conectando...") {
                         TextButton(onClick = { view?.let { start(it) } }) {
                             Text("Tentar de novo", color = Color.White, fontSize = 12.sp)

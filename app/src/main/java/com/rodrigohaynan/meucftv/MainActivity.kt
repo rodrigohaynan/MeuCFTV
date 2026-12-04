@@ -695,7 +695,27 @@ private fun MeuCftvApp() {
                                 phoneCamera = settings
                                 reloadHubDvr()
                             },
-                            onStartHub = { startHub() }
+                            onStartHub = { startHub() },
+                            onAddLocal = { settings ->
+                                registry.upsert(
+                                    SavedCamera(
+                                        id = "cam-phone-local",
+                                        config = CameraConfig(
+                                            name = settings.name,
+                                            host = "127.0.0.1",
+                                            rtspPort = PhoneLiveServer.PORT,
+                                            onvifPort = PhoneLiveServer.PORT,
+                                            rtspPath = PhoneLiveServer.PATH,
+                                            rtspUser = PhoneLiveServer.USER,
+                                            onvifUser = PhoneLiveServer.USER,
+                                            password = settings.livePassword
+                                        ),
+                                        recordInDvr = false
+                                    )
+                                )
+                                refreshCameras()
+                                status = "Câmera do celular adicionada ao Ao vivo"
+                            }
                         )
 
                         CloudSettingsCard(

@@ -173,17 +173,34 @@ fun CamerasManagerCard(
 
     if (searching) {
         DiscoveryCard(
-            existingHosts = cameras.map { it.config.host.trim() }.toSet(),
+            existingHosts = cameras.map { "${it.config.host.trim()}:${it.config.rtspPort}" }.toSet(),
             onPick = { found ->
-                editing = SavedCamera(
-                    id = "cam-${System.currentTimeMillis()}",
-                    config = CameraConfig(
-                        name = found.name.ifBlank { "Câmera ${cameras.size + 1}" }.take(30),
-                        host = found.host,
-                        onvifPort = found.onvifPort ?: 5000,
-                        password = ""
+                editing = if (found.isPhone) {
+                    SavedCamera(
+                        id = "cam-${System.currentTimeMillis()}",
+                        config = CameraConfig(
+                            name = found.name.ifBlank { "Celular" }.take(30),
+                            host = found.host,
+                            rtspPort = PhoneLiveServer.PORT,
+                            onvifPort = PhoneLiveServer.PORT,
+                            rtspPath = PhoneLiveServer.PATH,
+                            rtspUser = PhoneLiveServer.USER,
+                            onvifUser = PhoneLiveServer.USER,
+                            password = ""
+                        ),
+                        recordInDvr = false
                     )
-                )
+                } else {
+                    SavedCamera(
+                        id = "cam-${System.currentTimeMillis()}",
+                        config = CameraConfig(
+                            name = found.name.ifBlank { "Câmera ${cameras.size + 1}" }.take(30),
+                            host = found.host,
+                            onvifPort = found.onvifPort ?: 5000,
+                            password = ""
+                        )
+                    )
+                }
                 searching = false
             },
             onClose = { searching = false }
@@ -260,7 +277,8 @@ private fun DiscoveryCard(
                             Text(details.joinToString(" • "), style = MaterialTheme.typography.bodySmall)
                         }
 
-                        if (camera.host in existingHosts) {
+                        val port = if (camera.isPhone) PhoneLiveServer.PORT else 554
+                        if ("${camera.host}:$port" in existingHosts) {
                             Text("Já cadastrada", style = MaterialTheme.typography.labelMedium)
                         } else {
                             Button(onClick = { onPick(camera) }) { Text("Adicionar") }
@@ -271,7 +289,8 @@ private fun DiscoveryCard(
 
             if (list != null && list.isNotEmpty()) {
                 Text(
-                    "Ao adicionar, digite a senha NVR definida no app Yoosee.",
+                    "Ao adicionar, digite a senha NVR definida no app Yoosee. " +
+                        "Para o celular Hub, use a senha mostrada em \"Câmera deste celular\" nele.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -291,6 +310,7 @@ private fun DiscoveryCard(
 fun PhoneCameraCard(
     hubEnabled: Boolean,
     cloudVersion: Int = 0,
+    onAddLocal: (PhoneCameraSettings) -> Unit = {},
     onChanged: (PhoneCameraSettings) -> Unit,
     onStartHub: () -> Unit
 ) {
@@ -440,6 +460,26 @@ fun PhoneCameraCard(
                             "abra o MeuCFTV uma vez para religar a câmera.",
                         style = MaterialTheme.typography.bodySmall
                     )
+                }
+
+                HorizontalDivider()
+                Text("Ver ao vivo em outros celulares", style = MaterialTheme.typography.titleSmall)
+                val addresses = remember(hubEnabled) { HubNetworkInfo.addresses() }
+                Text(
+                    "No outro celular: Configurações > Câmeras > Procurar na rede (no mesmo Wi‑Fi). " +
+                        "Ou adicione manualmente:",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    "IP: " + (addresses.joinToString(" ou ") {
+                        it.address + if (it.isTailscale) " (Tailscale)" else " (Wi‑Fi)"
+                    }.ifBlank { "conecte ao Wi‑Fi" }) +
+                        "\nPorta RTSP: ${PhoneLiveServer.PORT} • Caminho: ${PhoneLiveServer.PATH}" +
+                        "\nUsuário: ${PhoneLiveServer.USER} • Senha: ${saved.livePassword}",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedButton(onClick = { onAddLocal(saved) }) {
+                    Text("Mostrar no Ao vivo deste celular")
                 }
             }
         }

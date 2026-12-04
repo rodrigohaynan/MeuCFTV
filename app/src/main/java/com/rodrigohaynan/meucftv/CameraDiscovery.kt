@@ -23,7 +23,9 @@ data class DiscoveredCamera(
     val onvifPort: Int?,
     val rtspOpen: Boolean,
     val name: String,
-    val hardware: String
+    val hardware: String,
+    /** Celular Hub transmitindo a própria câmera (porta 8556). */
+    val isPhone: Boolean = false
 ) {
     val title: String
         get() = name.ifBlank { hardware.ifBlank { "Câmera" } }
@@ -62,15 +64,58 @@ object CameraDiscovery {
             }
         }
 
+        // Celulares Hub transmitindo a própria câmera.
+        if (subnet != null) {
+            onProgress("Procurando celulares Hub com câmera...")
+            val ownAddresses = HubNetworkInfo.addresses().map { it.address }.toSet()
+            for (host in scanPort(subnet, PhoneLiveServer.PORT, ownAddresses)) {
+                val name = phoneCameraName(host)
+                found["$host:${PhoneLiveServer.PORT}"] = DiscoveredCamera(
+                    host = host,
+                    onvifPort = null,
+                    rtspOpen = true,
+                    name = name,
+                    hardware = "Celular Hub",
+                    isPhone = true
+                )
+            }
+        }
+
         // Câmeras achadas só pelo ONVIF: confirma a porta RTSP.
-        for ((host, camera) in found) {
-            if (!camera.rtspOpen && isOpen(host, 554, 600)) {
-                found[host] = camera.copy(rtspOpen = true)
+        for ((key, camera) in found) {
+            if (!camera.rtspOpen && isOpen(camera.host, 554, 600)) {
+                found[key] = camera.copy(rtspOpen = true)
             }
         }
 
         return found.values.sortedBy { ipSortKey(it.host) }
     }
+
+    /** Lê o nome da câmera do celular Hub no OPTIONS do servidor RTSP. */
+    private fun phoneCameraName(host: String): String =
+        runCatching {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(host, PhoneLiveServer.PORT), 1_000)
+                socket.soTimeout = 1_500
+                socket.getOutputStream().write(
+                    "OPTIONS rtsp://$host:${PhoneLiveServer.PORT}${PhoneLiveServer.PATH} RTSP/1.0\r\nCSeq: 1\r\n\r\n"
+                        .toByteArray(Charsets.UTF_8)
+                )
+                val text = socket.getInputStream().bufferedReader().let { reader ->
+                    val lines = ArrayList<String>()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        lines += line
+                    }
+                    lines
+                }
+                text.firstOrNull { it.startsWith("X-MeuCFTV-Name:", ignoreCase = true) }
+                    ?.substringAfter(':')
+                    ?.trim()
+                    .orEmpty()
+            }
+        }.getOrDefault("").ifBlank { "Celular" }
 
     private fun onvifProbe(context: Context): List<DiscoveredCamera> {
         val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
