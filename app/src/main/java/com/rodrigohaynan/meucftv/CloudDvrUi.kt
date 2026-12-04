@@ -77,7 +77,8 @@ private fun loginErrorMessage(error: Exception): String =
         "O app ainda não está liberado no Google Cloud (ou o SHA-1 não confere). " +
             "Siga o roteiro de configuração do Google Cloud."
     } else {
-        "Falha no login Google: ${error.message ?: error.javaClass.simpleName}"
+        "Falha no login Google (${(error as? ApiException)?.statusCode ?: "?"}): " +
+            (error.message ?: error.javaClass.simpleName)
     }
 
 /** Status do DVR (só aparece no celular que grava). */
@@ -176,7 +177,15 @@ fun CloudSettingsCard(
             finishDriveLogin()
         } else {
             busy = false
-            message = "Login do Google cancelado"
+            val error = authorized.exceptionOrNull()
+            message = when {
+                error is ApiException && error.statusCode == 16 ->
+                    "Login do Google cancelado"
+                error is Exception ->
+                    loginErrorMessage(error)
+                else ->
+                    "Login do Google cancelado"
+            }
         }
     }
 
