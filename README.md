@@ -123,6 +123,9 @@ App em abas (Ao vivo, Gravações, Configurações), detecção de movimento, á
 ### v0.7
 Várias câmeras (lista, seletor no Ao vivo, DVR gravando todas), busca automática de câmeras na rede (ONVIF + porta 554) e o próprio celular Hub como câmera fixa (Camera2 + microfone).
 
+### v0.7.1
+Tela Ao vivo no estilo dos apps de câmera: vídeo de ponta a ponta com controles sobre a imagem (FHD/SD, som, gravar, foto, tela cheia), barra PTZ / Interfone / Nuvem / Som e controle PTZ circular. Câmera do celular com botão Salvar e lista do que falta para gravar.
+
 ## Várias câmeras e busca na rede (v0.7)
 
 - Em **Configurações > Câmeras**, toque em **Procurar na rede** com o celular no Wi‑Fi das câmeras. O app usa a descoberta ONVIF (as Yoosee respondem) e verifica a porta RTSP 554 na rede. Escolha a câmera, digite a senha NVR e salve.

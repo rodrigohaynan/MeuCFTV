@@ -60,6 +60,7 @@ fun LiveCameraSelector(
 fun CamerasManagerCard(
     cameras: List<SavedCamera>,
     selectedId: String?,
+    phoneCamera: PhoneCameraSettings? = null,
     onSave: (SavedCamera) -> Unit,
     onRemove: (SavedCamera) -> Unit,
     onToggleDvr: (SavedCamera) -> Unit,
@@ -91,7 +92,7 @@ fun CamerasManagerCard(
         ) {
             Text("Câmeras", style = MaterialTheme.typography.titleMedium)
 
-            if (cameras.isEmpty()) {
+            if (cameras.isEmpty() && phoneCamera?.enabled != true) {
                 Text(
                     "Nenhuma câmera cadastrada. Com o celular no Wi‑Fi das câmeras, " +
                         "toque em Procurar na rede.",
@@ -137,6 +138,20 @@ fun CamerasManagerCard(
                             Text(if (confirmRemove == camera.id) "Confirmar remoção" else "Remover")
                         }
                     }
+                }
+            }
+
+            if (phoneCamera != null && phoneCamera.enabled) {
+                if (cameras.isNotEmpty()) HorizontalDivider()
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "📱 ${phoneCamera.name}",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        "Câmera deste celular • grava no DVR • ajuste no cartão abaixo",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
 
@@ -271,38 +286,67 @@ private fun DiscoveryCard(
     }
 }
 
-/** Configuração do celular Hub como câmera. */
+/** Configuração do celular Hub como câmera (rascunho + botão Salvar). */
 @Composable
 fun PhoneCameraCard(
     hubEnabled: Boolean,
-    onChanged: () -> Unit
+    onChanged: (PhoneCameraSettings) -> Unit,
+    onStartHub: () -> Unit
 ) {
     val context = LocalContext.current
     val store = remember { PhoneCameraStore(context) }
-    var settings by remember { mutableStateOf(store.load()) }
-    var name by remember { mutableStateOf(settings.name) }
+    var saved by remember { mutableStateOf(store.load()) }
+    var draft by remember { mutableStateOf(saved) }
     var message by remember { mutableStateOf("") }
+    val cloud = remember(saved, hubEnabled) { CloudStore(context).load() }
 
-    fun save(updated: PhoneCameraSettings) {
-        store.save(updated)
-        settings = store.load()
-        onChanged()
+    fun hasCamera() =
+        context.checkSelfPermission(Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun hasMic() =
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun persist() {
+        val toSave = draft.copy(name = draft.name.trim().ifBlank { "Celular" })
+        store.save(toSave)
+        saved = store.load()
+        draft = saved
+        onChanged(saved)
+        message = if (saved.enabled) {
+            "✓ Câmera \"${saved.name}\" incluída no DVR"
+        } else {
+            "Câmera do celular desligada"
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
-        if (result[Manifest.permission.CAMERA] == true) {
-            save(settings.copy(enabled = true))
-            message = if (result[Manifest.permission.RECORD_AUDIO] == true) {
-                "Câmera do celular ligada"
-            } else {
-                "Câmera ligada sem microfone (permissão negada)"
+        if (result[Manifest.permission.CAMERA] == true || hasCamera()) {
+            if (draft.recordAudio && result[Manifest.permission.RECORD_AUDIO] == false) {
+                draft = draft.copy(recordAudio = false)
             }
+            persist()
         } else {
             message = "Sem permissão da câmera o celular não pode gravar"
         }
     }
+
+    fun save() {
+        val needsCamera = draft.enabled && !hasCamera()
+        val needsMic = draft.enabled && draft.recordAudio && !hasMic()
+        if (needsCamera || needsMic) {
+            permissionLauncher.launch(
+                arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+            )
+        } else {
+            persist()
+        }
+    }
+
+    val changed = draft.copy(name = draft.name.trim()) != saved
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -318,98 +362,96 @@ fun PhoneCameraCard(
 
             SwitchRow(
                 label = "Usar este celular como câmera",
-                checked = settings.enabled,
-                onChange = { on ->
-                    if (!on) {
-                        save(settings.copy(enabled = false))
-                        message = "Câmera do celular desligada"
-                    } else if (
-                        context.checkSelfPermission(Manifest.permission.CAMERA) ==
-                        PackageManager.PERMISSION_GRANTED
-                    ) {
-                        save(settings.copy(enabled = true))
-                        message = "Câmera do celular ligada"
-                    } else {
-                        permissionLauncher.launch(
-                            arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
-                        )
-                    }
-                }
+                checked = draft.enabled,
+                onChange = { draft = draft.copy(enabled = it) }
             )
 
-            if (settings.enabled) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Nome da câmera") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedButton(
-                        onClick = { save(settings.copy(name = name)) },
-                        enabled = name.isNotBlank() && name.trim() != settings.name
-                    ) {
-                        Text("OK")
-                    }
-                }
+            if (draft.enabled) {
+                OutlinedTextField(
+                    value = draft.name,
+                    onValueChange = { draft = draft.copy(name = it) },
+                    label = { Text("Nome da câmera") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 ChoiceRow(
                     label = "Lente",
                     options = listOf("Traseira", "Frontal"),
-                    selected = if (settings.useFrontLens) 1 else 0,
-                    onSelect = { save(settings.copy(useFrontLens = it == 1)) }
+                    selected = if (draft.useFrontLens) 1 else 0,
+                    onSelect = { draft = draft.copy(useFrontLens = it == 1) }
                 )
 
                 ChoiceRow(
                     label = "Qualidade",
                     options = listOf("720p", "480p"),
-                    selected = if (settings.highQuality) 0 else 1,
-                    onSelect = { save(settings.copy(highQuality = it == 0)) }
+                    selected = if (draft.highQuality) 0 else 1,
+                    onSelect = { draft = draft.copy(highQuality = it == 0) }
                 )
 
                 ChoiceRow(
                     label = "Girar vídeo",
                     options = listOf("0°", "90°", "180°", "270°"),
-                    selected = settings.rotation / 90,
-                    onSelect = { save(settings.copy(rotation = it * 90)) }
+                    selected = draft.rotation / 90,
+                    onSelect = { draft = draft.copy(rotation = it * 90) }
                 )
 
                 SwitchRow(
                     label = "Gravar o som do microfone",
-                    checked = settings.recordAudio,
-                    onChange = { on ->
-                        save(settings.copy(recordAudio = on))
-                        if (
-                            on && context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
-                            PackageManager.PERMISSION_GRANTED
-                        ) {
-                            permissionLauncher.launch(
-                                arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
-                            )
-                        }
-                    }
+                    checked = draft.recordAudio,
+                    onChange = { draft = draft.copy(recordAudio = it) }
                 )
+            }
 
+            Button(
+                onClick = { save() },
+                enabled = changed,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text(
-                    if (hubEnabled) {
-                        "Grava junto com as outras câmeras quando o DVR na nuvem está ligado. " +
-                            "Se o celular reiniciar, abra o MeuCFTV uma vez para religar a câmera."
-                    } else {
-                        "Ligue o Hub e o DVR na nuvem (\"Gravar neste celular\") para começar."
-                    },
-                    style = MaterialTheme.typography.bodySmall
+                    when {
+                        !changed -> "Salvo"
+                        draft.enabled && !saved.enabled -> "Salvar e incluir câmera"
+                        else -> "Salvar alterações"
+                    }
                 )
             }
 
             if (message.isNotBlank()) {
-                Text(message, style = MaterialTheme.typography.bodySmall)
+                Text(message, style = MaterialTheme.typography.bodyMedium)
+            }
+
+            if (saved.enabled) {
+                HorizontalDivider()
+                Text("Para gravar, falta:", style = MaterialTheme.typography.titleSmall)
+                CheckLine(cloud.isConfigured, "Nuvem configurada (DVR na nuvem)")
+                CheckLine(cloud.dvrEnabled, "\"Gravar neste celular\" ligado no DVR na nuvem")
+                CheckLine(hasCamera(), "Permissão da câmera")
+                CheckLine(hubEnabled, "Hub ligado")
+
+                if (!hubEnabled && cloud.isConfigured && cloud.dvrEnabled) {
+                    Button(onClick = onStartHub) { Text("Ligar Hub agora") }
+                }
+
+                if (hubEnabled && cloud.isConfigured && cloud.dvrEnabled) {
+                    Text(
+                        "Tudo certo: veja o andamento na aba Gravações. Se o celular reiniciar, " +
+                            "abra o MeuCFTV uma vez para religar a câmera.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         }
     }
+}
+
+@Composable
+private fun CheckLine(ok: Boolean, label: String) {
+    Text(
+        (if (ok) "✓  " else "✗  ") + label,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+    )
 }
 
 @Composable

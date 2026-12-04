@@ -51,7 +51,12 @@ class TalkbackClient(
         worker = Thread {
             try {
                 runYooseeTalkback(onStatus)
+            } catch (_: InterruptedException) {
+                // Soltou o botão: parada normal, não é erro.
+            } catch (_: java.io.InterruptedIOException) {
+                // Idem (socket interrompido ao parar).
             } catch (error: Exception) {
+                if (!running.get()) return@Thread
                 onStatus(
                     "Falha no microfone: " +
                         (error.message ?: error.javaClass.simpleName)

@@ -1,6 +1,8 @@
 package com.rodrigohaynan.meucftv
 
 import android.Manifest
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
@@ -8,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,6 +55,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.launch
 
 private const val TAB_LIVE = 0
@@ -89,6 +95,9 @@ private fun MeuCftvApp() {
     var cameras by remember { mutableStateOf(registry.list()) }
     var selectedCameraId by remember { mutableStateOf(registry.selected()?.id) }
     var config by remember { mutableStateOf(store.load()) }
+    var liveHd by remember { mutableStateOf(true) }
+    var phoneCamera by remember { mutableStateOf(PhoneCameraStore(context).load()) }
+    var fullscreen by remember { mutableStateOf(false) }
     var tab by remember {
         mutableStateOf(if (config.isConfigured) TAB_LIVE else TAB_SETTINGS)
     }
@@ -305,6 +314,214 @@ private fun MeuCftvApp() {
         tab = newTab
     }
 
+    val hdAvailable =
+        config.rtspPath.trim().trim('/').lowercase() in setOf("onvif1", "onvif2")
+
+    val liveConfig =
+        if (hdAvailable) {
+            config.copy(rtspPath = if (liveHd) "/onvif1" else "/onvif2")
+        } else {
+            config
+        }
+
+    fun refreshVolume() {
+        muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
+        volumePercent = getVolumePercent(audioManager)
+    }
+
+    fun setFullscreen(on: Boolean) {
+        fullscreen = on
+        val activity = context as? Activity ?: return
+        activity.requestedOrientation = if (on) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        val controller = WindowCompat.getInsetsController(
+            activity.window,
+            activity.window.decorView
+        )
+        if (on) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    BackHandler(enabled = fullscreen) {
+        setFullscreen(false)
+    }
+
+    val livePlayer: @Composable (Modifier) -> Unit = { modifier ->
+        RtspPlayer(
+            config = liveConfig,
+            controller = streamController,
+            onAudioDetected = {
+                audioDetected = true
+            },
+            onStatus = {
+                status = it
+            },
+            modifier = modifier
+        )
+    }
+
+    val liveState = LiveState(
+        cameras = cameras,
+        selectedId = selectedCameraId,
+        cameraName = config.name,
+        hdAvailable = hdAvailable,
+        hd = liveHd,
+        audioDetected = audioDetected,
+        muted = muted,
+        volumePercent = volumePercent,
+        recording = recording,
+        talking = talking,
+        talkbackCodec = config.talkbackCodec,
+        status = status
+    )
+
+    val liveActions = LiveActions(
+        onSelectCamera = { selectCamera(it) },
+        onToggleHd = {
+            if (streamController.isRecording()) {
+                status = "Pare a gravação antes de trocar a qualidade"
+            } else {
+                liveHd = !liveHd
+                audioDetected = false
+                status = if (liveHd) "Qualidade alta (FHD)" else "Qualidade econômica (SD)"
+            }
+        },
+        onVolumeDown = {
+            audioManager.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                AudioManager.ADJUST_LOWER,
+                AudioManager.FLAG_SHOW_UI
+            )
+            refreshVolume()
+        },
+        onToggleMute = {
+            val direction =
+                if (audioManager.isStreamMute(AudioManager.STREAM_MUSIC)) {
+                    AudioManager.ADJUST_UNMUTE
+                } else {
+                    AudioManager.ADJUST_MUTE
+                }
+            audioManager.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                direction,
+                0
+            )
+            refreshVolume()
+        },
+        onVolumeUp = {
+            audioManager.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                AudioManager.ADJUST_RAISE,
+                AudioManager.FLAG_SHOW_UI
+            )
+            refreshVolume()
+        },
+        onToggleRecording = {
+            if (streamController.isRecording()) {
+                streamController.stopRecording { message ->
+                    status = message
+                }
+                recording = false
+            } else {
+                recording = true
+                streamController.startRecording(
+                    context = context,
+                    config = liveConfig
+                ) { message ->
+                    status = message
+                    if (!streamController.isRecording()) {
+                        recording = false
+                    }
+                }
+            }
+        },
+        onSnapshot = {
+            streamController.captureSnapshot(context) {
+                status = it
+            }
+        },
+        onTalkPress = {
+            if (
+                context.checkSelfPermission(
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+            ) {
+                startTalkbackIfPermitted()
+            } else {
+                microphonePermissionLauncher.launch(
+                    Manifest.permission.RECORD_AUDIO
+                )
+            }
+        },
+        onTalkRelease = {
+            stopTalkback()
+        },
+        onTalkbackCodecChange = { codec ->
+            if (talking || talkback.isTalking()) {
+                stopTalkback()
+            }
+            val updated = config.copy(
+                talkbackCodec = codec
+            )
+            store.save(updated)
+            selectedCameraId?.let { id ->
+                registry.list().firstOrNull { it.id == id }?.let { saved ->
+                    registry.upsert(saved.copy(config = saved.config.copy(talkbackCodec = codec)))
+                }
+            }
+            cameras = registry.list()
+            config = updated
+            status = "Modo de fala: ${codec.displayName}"
+        },
+        onPtzMove = { pan, tilt ->
+            scope.launch {
+                status = "Movendo câmera..."
+                runCatching {
+                    onvif.moveFor(pan = pan, tilt = tilt)
+                }.onSuccess {
+                    status = "PTZ OK"
+                }.onFailure {
+                    status = "Falha PTZ: ${it.message ?: "erro desconhecido"}"
+                }
+            }
+        },
+        onPtzTest = {
+            scope.launch {
+                status = "Testando ONVIF..."
+                runCatching {
+                    onvif.testConnection()
+                }.onSuccess {
+                    status = it
+                }.onFailure {
+                    status = "Falha ONVIF: ${it.message ?: "erro desconhecido"}"
+                }
+            }
+        },
+        onOpenRecordings = {
+            selectTab(TAB_RECORDINGS)
+        },
+        onToggleFullscreen = {
+            setFullscreen(!fullscreen)
+        }
+    )
+
+    if (fullscreen && tab == TAB_LIVE && config.isConfigured) {
+        FullscreenLive(
+            state = liveState,
+            actions = liveActions,
+            player = livePlayer
+        )
+        return
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -360,176 +577,23 @@ private fun MeuCftvApp() {
                     .padding(innerPadding)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(if (tab == TAB_LIVE) 0.dp else 16.dp),
+                verticalArrangement = Arrangement.spacedBy(if (tab == TAB_LIVE) 0.dp else 14.dp)
             ) {
                 when (tab) {
                     TAB_LIVE -> {
-                        if (cameras.size > 1) {
-                            LiveCameraSelector(
-                                cameras = cameras,
-                                selectedId = selectedCameraId,
-                                onSelect = { selectCamera(it) }
-                            )
-                        }
-
                         if (config.isConfigured) {
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(16f / 9f),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    RtspPlayer(
-                                        config = config,
-                                        controller = streamController,
-                                        onAudioDetected = {
-                                            audioDetected = true
-                                        },
-                                        onStatus = {
-                                            status = it
-                                        },
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = config.name,
-                                style = MaterialTheme.typography.titleLarge
-                            )
-
-                            CameraMediaControls(
-                                audioDetected = audioDetected,
-                                muted = muted,
-                                volumePercent = volumePercent,
-                                recording = recording,
-                                talking = talking,
-                                talkbackCodec = config.talkbackCodec,
-                                onTalkbackCodecChange = { codec ->
-                                    if (talking || talkback.isTalking()) {
-                                        stopTalkback()
-                                    }
-
-                                    val updated = config.copy(
-                                        talkbackCodec = codec
-                                    )
-
-                                    store.save(updated)
-                                    config = updated
-                                    status = "Modo de fala: ${codec.displayName}"
-                                },
-                                onVolumeDown = {
-                                    audioManager.adjustStreamVolume(
-                                        AudioManager.STREAM_MUSIC,
-                                        AudioManager.ADJUST_LOWER,
-                                        AudioManager.FLAG_SHOW_UI
-                                    )
-                                    muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
-                                    volumePercent = getVolumePercent(audioManager)
-                                },
-                                onToggleMute = {
-                                    val direction =
-                                        if (audioManager.isStreamMute(AudioManager.STREAM_MUSIC)) {
-                                            AudioManager.ADJUST_UNMUTE
-                                        } else {
-                                            AudioManager.ADJUST_MUTE
-                                        }
-
-                                    audioManager.adjustStreamVolume(
-                                        AudioManager.STREAM_MUSIC,
-                                        direction,
-                                        AudioManager.FLAG_SHOW_UI
-                                    )
-
-                                    muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
-                                    volumePercent = getVolumePercent(audioManager)
-                                },
-                                onVolumeUp = {
-                                    audioManager.adjustStreamVolume(
-                                        AudioManager.STREAM_MUSIC,
-                                        AudioManager.ADJUST_RAISE,
-                                        AudioManager.FLAG_SHOW_UI
-                                    )
-                                    muted = audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
-                                    volumePercent = getVolumePercent(audioManager)
-                                },
-                                onTalkPress = {
-                                    if (
-                                        context.checkSelfPermission(
-                                            Manifest.permission.RECORD_AUDIO
-                                        ) == PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        startTalkbackIfPermitted()
-                                    } else {
-                                        microphonePermissionLauncher.launch(
-                                            Manifest.permission.RECORD_AUDIO
-                                        )
-                                    }
-                                },
-                                onTalkRelease = {
-                                    stopTalkback()
-                                },
-                                onSnapshot = {
-                                    streamController.captureSnapshot(context) {
-                                        status = it
-                                    }
-                                },
-                                onToggleRecording = {
-                                    if (streamController.isRecording()) {
-                                        streamController.stopRecording { message ->
-                                            status = message
-                                        }
-                                        recording = false
-                                    } else {
-                                        recording = true
-                                        streamController.startRecording(
-                                            context = context,
-                                            config = config
-                                        ) { message ->
-                                            status = message
-                                            if (!streamController.isRecording()) {
-                                                recording = false
-                                            }
-                                        }
-                                    }
-                                }
-                            )
-
-                            PtzControls(
-                                onMove = { pan, tilt ->
-                                    scope.launch {
-                                        status = "Movendo câmera..."
-                                        runCatching {
-                                            onvif.moveFor(pan = pan, tilt = tilt)
-                                        }.onSuccess {
-                                            status = "PTZ OK"
-                                        }.onFailure {
-                                            status = "Falha PTZ: ${it.message ?: "erro desconhecido"}"
-                                        }
-                                    }
-                                },
-                                onTest = {
-                                    scope.launch {
-                                        status = "Testando ONVIF..."
-                                        runCatching {
-                                            onvif.testConnection()
-                                        }.onSuccess {
-                                            status = it
-                                        }.onFailure {
-                                            status = "Falha ONVIF: ${it.message ?: "erro desconhecido"}"
-                                        }
-                                    }
-                                }
-                            )
-
-                            Text(
-                                text = status,
-                                style = MaterialTheme.typography.bodyMedium
+                            LiveScreen(
+                                state = liveState,
+                                actions = liveActions,
+                                player = livePlayer
                             )
                         } else {
-                            Card(modifier = Modifier.fillMaxWidth()) {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp)
+                            ) {
                                 Column(
                                     modifier = Modifier.padding(18.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -539,8 +603,8 @@ private fun MeuCftvApp() {
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                     Text(
-                                        "Use o IP local da câmera, a porta RTSP, a porta ONVIF " +
-                                            "e a senha definida na conexão NVR."
+                                        "Em Configurações > Câmeras, toque em Procurar na rede " +
+                                            "ou adicione manualmente com o IP e a senha NVR."
                                     )
                                     Button(onClick = { selectTab(TAB_SETTINGS) }) {
                                         Text("Abrir Configurações")
@@ -561,6 +625,7 @@ private fun MeuCftvApp() {
                         CamerasManagerCard(
                             cameras = cameras,
                             selectedId = selectedCameraId,
+                            phoneCamera = phoneCamera,
                             onSave = { camera ->
                                 val wasEmpty = cameras.isEmpty()
                                 val isSelected = camera.id == selectedCameraId
@@ -621,7 +686,11 @@ private fun MeuCftvApp() {
 
                         PhoneCameraCard(
                             hubEnabled = hubEnabled,
-                            onChanged = { reloadHubDvr() }
+                            onChanged = { settings ->
+                                phoneCamera = settings
+                                reloadHubDvr()
+                            },
+                            onStartHub = { startHub() }
                         )
 
                         CloudSettingsCard(
