@@ -7,6 +7,12 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+
+## v0.15.2 — celular antigo só como câmera
+
+- O Hub pode ser iniciado só com a câmera do celular (sem câmera Yoosee cadastrada).
+- Textos do cartão do Hub atualizados: o acesso fora de casa é o Acesso remoto do app, sem Tailscale.
+
 ## v0.15.1 — remover a câmera deste celular de vez
 
 - Remover da lista a câmera do próprio celular agora desliga "Usar este celular como câmera"; antes ela voltava sozinha. As outras câmeras não são afetadas.

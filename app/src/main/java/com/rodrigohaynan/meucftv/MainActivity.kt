@@ -205,9 +205,10 @@ private fun MeuCftvApp() {
     }
 
     fun startHub() {
-        if (!config.isConfigured) {
+        // Basta ter uma câmera IP cadastrada OU a câmera deste celular ligada.
+        if (!config.isConfigured && !PhoneCameraStore(context).load().enabled) {
             status =
-                "Configure primeiro a câmera local deste celular Hub"
+                "Cadastre uma câmera ou ligue \"Usar este celular como câmera\" antes de iniciar o Hub"
             return
         }
 
@@ -789,7 +790,7 @@ private fun MeuCftvApp() {
                                         ) {
                                             "Endereço remoto do Hub atualizado"
                                         } else {
-                                            "Hub local encontrado • Tailscale ainda não detectado"
+                                            "Endereços do Hub atualizados"
                                         }
                                 }
                             )
@@ -961,8 +962,8 @@ private fun HubCard(
                 )
             } else {
                 Text(
-                    "Para acesso fora de casa, conecte este celular e o celular principal " +
-                        "à mesma rede Tailscale. O Hub detectará o endereço 100.x automaticamente.",
+                    "Fora de casa, o seu celular liga neste Hub pela internet (Configurações > " +
+                        "Acesso remoto). Não precisa de Tailscale.",
                     style =
                         MaterialTheme.typography
                             .bodySmall
