@@ -14,6 +14,57 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
+/** Dados que o Hub publica na nuvem para os outros celulares acharem a câmera ao vivo. */
+object HubInfo {
+    data class Data(
+        val name: String,
+        val password: String,
+        val addresses: List<HubAddress>
+    )
+
+    fun toJson(name: String, password: String, addresses: List<HubAddress>): String =
+        org.json.JSONObject()
+            .put("name", name)
+            .put("port", PhoneLiveServer.PORT)
+            .put("path", PhoneLiveServer.PATH)
+            .put("user", PhoneLiveServer.USER)
+            .put("password", password)
+            .put(
+                "addresses",
+                org.json.JSONArray().apply {
+                    addresses.forEach { address ->
+                        put(
+                            org.json.JSONObject()
+                                .put("interface", address.interfaceName)
+                                .put("address", address.address)
+                                .put("tailscale", address.isTailscale)
+                        )
+                    }
+                }
+            )
+            .put("updated", System.currentTimeMillis())
+            .toString()
+
+    fun parse(text: String): Data? = runCatching {
+        val json = org.json.JSONObject(text)
+        val array = json.optJSONArray("addresses")
+        val addresses = (0 until (array?.length() ?: 0)).mapNotNull { index ->
+            val item = array?.optJSONObject(index) ?: return@mapNotNull null
+            val address = item.optString("address")
+            if (address.isBlank()) null else HubAddress(
+                item.optString("interface"),
+                address,
+                item.optBoolean("tailscale", false)
+            )
+        }
+        Data(
+            name = json.optString("name").ifBlank { "Celular" },
+            password = json.optString("password"),
+            addresses = addresses
+        )
+    }.getOrNull()
+}
+
 /**
  * Servidor RTSP mínimo que transmite ao vivo a câmera do celular Hub
  * (H.264 por RTP sobre TCP, porta [PORT], caminho [PATH]).

@@ -58,7 +58,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAB_LIVE = 0
 private const val TAB_RECORDINGS = 1
@@ -283,6 +285,14 @@ private fun MeuCftvApp() {
         refreshCameras()
         audioDetected = false
         status = "Câmera: ${camera.config.name}"
+    }
+
+    // Câmera do celular Hub ao vivo: entra sozinha na lista de câmeras.
+    LaunchedEffect(cloudVersion, phoneCamera, hubEnabled, tab) {
+        val changed = withContext(Dispatchers.IO) {
+            runCatching { PhoneCameraSync.sync(context, registry) }.getOrDefault(false)
+        }
+        if (changed) refreshCameras()
     }
 
     // Depois de reiniciar o celular, o Android só deixa religar a câmera
@@ -699,7 +709,7 @@ private fun MeuCftvApp() {
                             onAddLocal = { settings ->
                                 registry.upsert(
                                     SavedCamera(
-                                        id = "cam-phone-local",
+                                        id = PhoneCameraSync.LOCAL_ID,
                                         config = CameraConfig(
                                             name = settings.name,
                                             host = "127.0.0.1",

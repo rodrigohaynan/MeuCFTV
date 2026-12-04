@@ -27,6 +27,9 @@ interface ClipStore {
     fun playback(clip: ClipRef): PlaybackSource
     /** Teste de conexão: mensagem curta para a tela. */
     fun describe(): String
+    /** Como achar o celular Hub ao vivo (JSON pequeno, privado na nuvem do usuário). */
+    fun putHubInfo(json: String)
+    fun getHubInfo(): String?
 }
 
 object ClipStores {
@@ -68,13 +71,13 @@ class R2ClipStore(cloud: CloudConfig) : ClipStore {
             .sortedBy { it.stamp }
 
     override fun enforceQuota(limitBytes: Long): Int {
-        val listing = client.list(DvrKeys.ROOT)
-        var total = listing.objects.sumOf { it.size }
+        val clips = client.list(DvrKeys.ROOT).objects.filter { it.key.endsWith(".mp4") }
+        var total = clips.sumOf { it.size }
         if (total <= limitBytes) return 0
 
         val target = (limitBytes * 0.95).toLong()
         var removed = 0
-        for (obj in listing.objects.sortedBy { DvrKeys.stamp(it.key) }) {
+        for (obj in clips.sortedBy { DvrKeys.stamp(it.key) }) {
             if (total <= target) break
             client.delete(obj.key)
             total -= obj.size
@@ -89,5 +92,15 @@ class R2ClipStore(cloud: CloudConfig) : ClipStore {
     override fun describe(): String {
         val cameras = client.list(DvrKeys.ROOT, "/").prefixes.size
         return "Conexão OK • $cameras câmera(s) com gravações"
+    }
+
+    override fun putHubInfo(json: String) {
+        client.putBytes(HUB_KEY, json.toByteArray(Charsets.UTF_8), "application/json")
+    }
+
+    override fun getHubInfo(): String? = client.getText(HUB_KEY)
+
+    companion object {
+        private const val HUB_KEY = "${DvrKeys.ROOT}_hub.json"
     }
 }

@@ -55,6 +55,29 @@ class R2Client(config: CloudConfig) {
         finish(connection)
     }
 
+    fun putBytes(key: String, bytes: ByteArray, contentType: String) {
+        val path = objectPath(key)
+        val headers = signHeaders("PUT", path, emptyMap(), sha256Hex(bytes))
+        val connection = open("PUT", path, emptyMap(), headers)
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", contentType)
+        connection.setFixedLengthStreamingMode(bytes.size)
+        connection.outputStream.use { it.write(bytes) }
+        finish(connection)
+    }
+
+    /** Lê um objeto pequeno de texto. Retorna null se não existir. */
+    fun getText(key: String): String? {
+        val path = objectPath(key)
+        val headers = signHeaders("GET", path, emptyMap(), EMPTY_SHA256)
+        val connection = open("GET", path, emptyMap(), headers)
+        return try {
+            finish(connection)
+        } catch (error: IOException) {
+            if (error.message?.contains("HTTP 404") == true) null else throw error
+        }
+    }
+
     fun delete(key: String) {
         val path = objectPath(key)
         val headers = signHeaders("DELETE", path, emptyMap(), EMPTY_SHA256)

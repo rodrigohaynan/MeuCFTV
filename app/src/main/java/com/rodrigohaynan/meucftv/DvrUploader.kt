@@ -18,6 +18,7 @@ class DvrUploader(
     private val store: ClipStore,
     private val quotaBytes: Long,
     private val outbox: File,
+    private val hubInfo: () -> String? = { null },
     private val onStatus: (String) -> Unit
 ) {
     private val running = AtomicBoolean(false)
@@ -93,6 +94,7 @@ class DvrUploader(
     }
 
     private fun cleanup() {
+        hubInfo()?.let { json -> runCatching { store.putHubInfo(json) } }
         val removed = store.enforceQuota(quotaBytes)
         if (removed > 0) {
             onStatus("Nuvem: $removed clipes antigos apagados para respeitar o limite")

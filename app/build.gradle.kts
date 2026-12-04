@@ -11,8 +11,8 @@ android {
         applicationId = "com.rodrigohaynan.meucftv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 28
-        versionName = "0.10.0"
+        versionCode = 29
+        versionName = "0.11.0"
     }
 
     // Assinatura fixa: o GitHub Actions cria este arquivo a partir do segredo

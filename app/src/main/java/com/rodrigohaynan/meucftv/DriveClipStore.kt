@@ -246,6 +246,47 @@ class DriveClipStore(private val context: Context) : ClipStore {
         return "Conectado: $email • $cameras câmera(s) com gravações$free"
     }
 
+    override fun putHubInfo(json: String) {
+        val root = rootFolder(create = true) ?: return
+        val existing = listFiles(
+            "name='$HUB_FILE' and '$root' in parents and trashed=false",
+            "files(id,name)"
+        ).firstOrNull()?.optString("id")
+
+        val id = existing ?: JSONObject(
+            call(
+                "POST",
+                "$API/files?fields=id",
+                JSONObject()
+                    .put("name", HUB_FILE)
+                    .put("mimeType", "application/json")
+                    .put("parents", org.json.JSONArray().put(root))
+                    .toString()
+                    .toByteArray(Charsets.UTF_8),
+                "application/json; charset=UTF-8"
+            ).body
+        ).getString("id")
+
+        // HttpURLConnection não tem PATCH: o Google aceita o "override".
+        call(
+            "POST",
+            "$UPLOAD_API/files/$id?uploadType=media",
+            json.toByteArray(Charsets.UTF_8),
+            "application/json",
+            mapOf("X-HTTP-Method-Override" to "PATCH")
+        )
+    }
+
+    override fun getHubInfo(): String? {
+        val root = rootFolder(create = false) ?: return null
+        val id = listFiles(
+            "name='$HUB_FILE' and '$root' in parents and trashed=false",
+            "files(id,name)"
+        ).firstOrNull()?.optString("id") ?: return null
+        val response = call("GET", "$API/files/$id?alt=media", allowError = true)
+        return if (response.code in 200..299) response.body else null
+    }
+
     // ---------- Pastas ----------
 
     private fun rootFolder(create: Boolean): String? {
@@ -374,6 +415,7 @@ class DriveClipStore(private val context: Context) : ClipStore {
         private const val FOLDER = "application/vnd.google-apps.folder"
         private const val ROOT_NAME = "MeuCFTV"
         private const val RESERVE_BYTES = 512L * 1024 * 1024
+        private const val HUB_FILE = "hub.json"
 
         private val folderCache = ConcurrentHashMap<String, String>()
 

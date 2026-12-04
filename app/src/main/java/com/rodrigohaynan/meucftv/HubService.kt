@@ -247,7 +247,8 @@ class HubService : Service() {
         dvrUploader = DvrUploader(
             ClipStores.create(this, cloud),
             cloud.quotaBytes,
-            outbox
+            outbox,
+            hubInfo = { currentHubInfo() }
         ) {
             DvrStatus.uploader = it
         }.also {
@@ -325,6 +326,24 @@ class HubService : Service() {
         PhoneLiveServer.start(
             settings.name,
             settings.livePassword
+        )
+
+        // Publica na nuvem como os outros celulares acham esta câmera ao vivo.
+        val json = currentHubInfo()
+        if (json != null) {
+            Thread({
+                runCatching { ClipStores.create(this, cloud).putHubInfo(json) }
+            }, "MeuCFTV-HubInfo").start()
+        }
+    }
+
+    private fun currentHubInfo(): String? {
+        if (phoneRecorder == null) return null
+        val settings = PhoneCameraStore(this).load()
+        return HubInfo.toJson(
+            settings.name,
+            settings.livePassword,
+            HubNetworkInfo.addresses()
         )
     }
 

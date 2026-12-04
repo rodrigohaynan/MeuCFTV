@@ -240,6 +240,12 @@ private fun MosaicLiveTile(
             }
         }
 
+        // Se o stream econômico não mostrar imagem em 12 s, tenta o principal.
+        LaunchedEffect(Unit) {
+            delay(12_000)
+            if (!live && hasSubStream && !useMain) useMain = true
+        }
+
         Box(modifier = modifier.clickable(onClick = onClick)) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
