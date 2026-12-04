@@ -103,8 +103,10 @@ class HubService : Service() {
                 return START_STICKY
             }
 
-            stopSelf(startId)
-            return START_NOT_STICKY
+            if (!HubPreferences(this).isEnabled()) {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
         }
 
         if (
@@ -122,8 +124,12 @@ class HubService : Service() {
                 return START_STICKY
             }
 
-            stopSelf(startId)
-            return START_NOT_STICKY
+            if (!HubPreferences(this).isEnabled()) {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            // O Hub deveria estar ligado mas o serviço tinha parado
+            // (ex.: depois de atualizar o app): segue para ligar tudo.
         }
 
         intentionalStop = false

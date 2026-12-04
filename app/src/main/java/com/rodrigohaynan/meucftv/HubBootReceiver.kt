@@ -11,9 +11,11 @@ class HubBootReceiver :
         context: Context,
         intent: Intent
     ) {
+        // Religa o Hub depois de reiniciar o celular ou de atualizar o app
+        // (a atualização encerra o serviço e o Android não o religa sozinho).
         if (
-            intent.action !=
-            Intent.ACTION_BOOT_COMPLETED
+            intent.action != Intent.ACTION_BOOT_COMPLETED &&
+            intent.action != Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
             return
         }

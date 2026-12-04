@@ -15,6 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -54,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -84,10 +88,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // O Android só deixa ligar a câmera do celular com o app aberto:
         // toda vez que o app volta para a tela, garante que ela está ligada.
-        if (
-            HubPreferences(this).isEnabled() &&
-            PhoneCameraStore(this).load().enabled
-        ) {
+        if (HubPreferences(this).isEnabled()) {
             runCatching {
                 startService(
                     Intent(this, HubService::class.java)
@@ -559,13 +560,24 @@ private fun MeuCftvApp() {
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text("MeuCFTV")
-                        if (config.isConfigured) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(R.drawable.logo_shield),
+                            contentDescription = "MeuCFTV Hub",
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
                             Text(
-                                text = config.name,
-                                style = MaterialTheme.typography.bodySmall
+                                "MeuCFTV Hub",
+                                style = MaterialTheme.typography.titleLarge
                             )
+                            if (config.isConfigured) {
+                                Text(
+                                    text = config.name,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
                         }
                     }
                 },
@@ -655,6 +667,14 @@ private fun MeuCftvApp() {
                     }
 
                     else -> {
+                        Image(
+                            painter = painterResource(R.drawable.logo_full),
+                            contentDescription = "MeuCFTV Hub",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(150.dp)
+                        )
+
                         CamerasManagerCard(
                             cameras = cameras,
                             selectedId = selectedCameraId,
