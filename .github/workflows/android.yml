@@ -7,7 +7,7 @@ on:
     branches: ["main"]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -57,10 +57,34 @@ jobs:
         run: |
           grep -E "^e: |error:|What went wrong" -A2 build.log | head -60 | while IFS= read -r line; do echo "::error::$line"; done
 
+      - name: Prepare APK files
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/MeuCFTV-v$VERSION.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk dist/MeuCFTV.apk
+          unzip -tq dist/MeuCFTV.apk
+
+      - name: Publish APK (download direto, sem login)
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}-build${{ github.run_number }}
+          name: MeuCFTV Hub v${{ env.APP_VERSION }} (build ${{ github.run_number }})
+          target_commitish: ${{ github.sha }}
+          body: |
+            Baixe **MeuCFTV.apk** abaixo e instale no celular.
+            Link fixo da versão mais nova: https://github.com/${{ github.repository }}/releases/latest/download/MeuCFTV.apk
+          files: |
+            dist/MeuCFTV-v${{ env.APP_VERSION }}.apk
+            dist/MeuCFTV.apk
+          make_latest: true
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: MeuCFTV-v0.12.0
+          name: MeuCFTV-v0.12.1
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
