@@ -663,7 +663,8 @@ private fun MeuCftvApp() {
                         RecordingsScreen(
                             hubEnabled = hubEnabled,
                             onOpenSettings = { selectTab(TAB_SETTINGS) },
-                            preferredCamera = if (config.isConfigured) cameraSlug(config.name) else null
+                            preferredCamera = if (config.isConfigured) cameraSlug(config.name) else null,
+                            cameras = cameras
                         )
                     }
 
@@ -706,7 +707,8 @@ private fun MeuCftvApp() {
                             onSelect = { camera ->
                                 selectCamera(camera)
                                 tab = TAB_LIVE
-                            }
+                            },
+                            isHub = hubEnabled
                         )
 
                         if (config.isConfigured) {

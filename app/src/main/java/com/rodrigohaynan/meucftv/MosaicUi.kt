@@ -312,6 +312,7 @@ private fun MosaicCloudTile(
     val holder = remember { TileVideoHolder() }
     var current by remember { mutableStateOf<ClipRef?>(null) }
     var state by remember { mutableStateOf("Carregando...") }
+    var stale by remember { mutableStateOf<ClipRef?>(null) }
 
     fun playNext() {
         scope.launch {
@@ -321,6 +322,15 @@ private fun MosaicCloudTile(
                     runCatching { store.listClips(slug, today) }.getOrDefault(emptyList())
                 }
                 val playing = current
+                val latest = clips.lastOrNull()
+                if (playing == null && latest != null && minutesSince(latest.stamp) > STALE_MINUTES) {
+                    // Não há gravação nova: mostra quando foi a última em vez de tela preta.
+                    stale = latest
+                    state = "Sem gravação recente\núltima às ${DvrKeys.timeLabel(latest.stamp).take(5)}"
+                    delay(20_000)
+                    return@repeat
+                }
+                stale = null
                 val next = if (playing == null) {
                     clips.lastOrNull()
                 } else {
@@ -372,7 +382,7 @@ private fun MosaicCloudTile(
         Box(modifier = Modifier.align(Alignment.BottomStart)) {
             TileLabel(
                 slug,
-                current?.let { "nuvem ${DvrKeys.timeLabel(it.stamp)}" } ?: "nuvem"
+                (current ?: stale)?.let { "nuvem ${DvrKeys.timeLabel(it.stamp)}" } ?: "nuvem"
             )
         }
 
@@ -381,8 +391,18 @@ private fun MosaicCloudTile(
                 state,
                 color = Color.White,
                 fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.Center)
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 8.dp)
             )
         }
     }
 }
+
+private const val STALE_MINUTES = 10
+
+/** Minutos desde o horário do clipe ("20261204-132048"). */
+private fun minutesSince(stamp: String): Long =
+    runCatching {
+        val date = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).parse(stamp.take(15))
+        (System.currentTimeMillis() - (date?.time ?: 0L)) / 60_000L
+    }.getOrDefault(0L)

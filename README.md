@@ -2,6 +2,14 @@
 
 Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
+
+## v0.13.0 — diagnóstico da gravação entre celulares
+
+- O celular que só assiste (Hub desligado) pergunta ao celular Hub, pela rede, como está a gravação lá e mostra em **Gravações** o que falta (ex.: Hub sem login no Google, conta Google diferente, câmera não marcada para gravar no Hub).
+- **Procurar na rede** reconhece o mesmo celular com IP novo e oferece **Atualizar IP** em vez de criar uma cópia ("Celular Note 12 2").
+- Lista de câmeras avisa quando um celular aparece repetido e deixa claro que, no celular que só assiste, quem grava é o Hub.
+- No mosaico, a câmera só da nuvem mostra "Sem gravação recente • última às HH:MM" em vez de ficar preta.
+
 ## MVP v0.1
 
 O primeiro objetivo é reproduzir no app as funções já validadas na câmera:

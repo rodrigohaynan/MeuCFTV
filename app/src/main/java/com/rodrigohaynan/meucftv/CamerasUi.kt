@@ -64,7 +64,8 @@ fun CamerasManagerCard(
     onSave: (SavedCamera) -> Unit,
     onRemove: (SavedCamera) -> Unit,
     onToggleDvr: (SavedCamera) -> Unit,
-    onSelect: (SavedCamera) -> Unit
+    onSelect: (SavedCamera) -> Unit,
+    isHub: Boolean = true
 ) {
     var editing by remember { mutableStateOf<SavedCamera?>(null) }
     var searching by remember { mutableStateOf(false) }
@@ -108,11 +109,35 @@ fun CamerasManagerCard(
                         (if (camera.id == selectedId) "● " else "") + camera.config.name,
                         style = MaterialTheme.typography.titleSmall
                     )
+                    val isPhoneEntry = camera.config.rtspPath == PhoneLiveServer.PATH
                     Text(
-                        "${camera.config.host} • " +
-                            if (camera.recordInDvr) "grava no DVR" else "não grava no DVR",
+                        "${camera.config.host} • " + when {
+                            isPhoneEntry -> "celular (grava a si mesmo)"
+                            !isHub -> if (camera.recordInDvr) {
+                                "marcada, mas quem grava é o celular Hub"
+                            } else {
+                                "não grava"
+                            }
+                            camera.recordInDvr -> "grava no DVR"
+                            else -> "não grava no DVR"
+                        },
                         style = MaterialTheme.typography.bodySmall
                     )
+                    if (isPhoneEntry && cameras.any { other ->
+                            other.id != camera.id &&
+                                other.config.rtspPath == PhoneLiveServer.PATH &&
+                                (
+                                    isNumberedCopy(other.config.name, camera.config.name) ||
+                                        isNumberedCopy(camera.config.name, other.config.name)
+                                    )
+                        }
+                    ) {
+                        Text(
+                            "Parece repetida (mesmo celular com outro IP). Remova a que não abre.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -122,8 +147,10 @@ fun CamerasManagerCard(
                             TextButton(onClick = { onSelect(camera) }) { Text("Ver ao vivo") }
                         }
                         TextButton(onClick = { editing = camera }) { Text("Editar") }
-                        TextButton(onClick = { onToggleDvr(camera) }) {
-                            Text(if (camera.recordInDvr) "Não gravar" else "Gravar")
+                        if (camera.config.rtspPath != PhoneLiveServer.PATH) {
+                            TextButton(onClick = { onToggleDvr(camera) }) {
+                                Text(if (camera.recordInDvr) "Não gravar" else "Gravar")
+                            }
                         }
                         TextButton(
                             onClick = {
@@ -174,6 +201,21 @@ fun CamerasManagerCard(
     if (searching) {
         DiscoveryCard(
             existingHosts = cameras.map { "${it.config.host.trim()}:${it.config.rtspPort}" }.toSet(),
+            samePhone = { found ->
+                cameras.firstOrNull {
+                    found.isPhone &&
+                        it.config.rtspPath == PhoneLiveServer.PATH &&
+                        it.config.host != "127.0.0.1" &&
+                        (
+                            it.config.name.trim().equals(found.name.trim(), ignoreCase = true) ||
+                                isNumberedCopy(it.config.name, found.name)
+                            )
+                }
+            },
+            onUpdateHost = { existing, host ->
+                onSave(existing.copy(config = existing.config.copy(host = host)))
+                searching = false
+            },
             onPick = { found ->
                 editing = if (found.isPhone) {
                     SavedCamera(
@@ -211,6 +253,8 @@ fun CamerasManagerCard(
 @Composable
 private fun DiscoveryCard(
     existingHosts: Set<String>,
+    samePhone: (DiscoveredCamera) -> SavedCamera?,
+    onUpdateHost: (SavedCamera, String) -> Unit,
     onPick: (DiscoveredCamera) -> Unit,
     onClose: () -> Unit
 ) {
@@ -278,8 +322,12 @@ private fun DiscoveryCard(
                         }
 
                         val port = if (camera.isPhone) PhoneLiveServer.PORT else 554
+                        val oldEntry = samePhone(camera)
                         if ("${camera.host}:$port" in existingHosts) {
                             Text("Já cadastrada", style = MaterialTheme.typography.labelMedium)
+                        } else if (oldEntry != null) {
+                            // Mesmo celular que mudou de IP: atualiza em vez de duplicar.
+                            Button(onClick = { onUpdateHost(oldEntry, camera.host) }) { Text("Atualizar IP") }
                         } else {
                             Button(onClick = { onPick(camera) }) { Text("Adicionar") }
                         }
@@ -544,4 +592,12 @@ private fun ChoiceRow(
             }
         }
     }
+}
+
+/** true para "Celular Note 12 2" e "Celular Note 12" (o app põe número quando o nome repete). */
+internal fun isNumberedCopy(name: String, base: String): Boolean {
+    val n = name.trim()
+    val b = base.trim()
+    if (b.isEmpty() || !n.startsWith("$b ", ignoreCase = true)) return false
+    return n.substring(b.length).trim().all { it.isDigit() } && n.length > b.length + 1
 }

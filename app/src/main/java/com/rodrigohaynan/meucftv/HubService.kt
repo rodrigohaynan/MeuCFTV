@@ -170,6 +170,8 @@ class HubService : Service() {
     private fun startHub() {
         acquireLocks()
 
+        PhoneLiveServer.statusProvider = { hubStatusText() }
+
         rtspRelay = TcpRelayServer(
             listenPort =
                 RTSP_PROXY_PORT,
@@ -348,6 +350,25 @@ class HubService : Service() {
                 runCatching { ClipStores.create(this, cloud).putHubInfo(json) }
             }, "MeuCFTV-HubInfo").start()
         }
+    }
+
+    /** Resumo para os outros celulares: o que está sendo gravado e enviado. */
+    private fun hubStatusText(): String {
+        val cloud = CloudStore(this).load()
+        val head = when {
+            !cloud.dvrEnabled -> "DVR na nuvem desligado neste celular"
+            !cloud.isConfigured -> "DVR: conecte a nuvem (Google Drive ou R2) primeiro"
+            cloud.isDrive -> "Nuvem: Google Drive ${cloud.driveEmail}".trim()
+            else -> "Nuvem: Cloudflare R2"
+        }
+        val recording = CameraRegistry(this).list()
+            .filter { it.recordInDvr && it.config.rtspPath != PhoneLiveServer.PATH }
+            .joinToString(", ") { it.config.name }
+        return (listOf(head, "Marcadas para gravar: " + recording.ifBlank { "nenhuma câmera IP" }) +
+            DvrStatus.summary().lines())
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("\n")
     }
 
     private fun currentHubInfo(): String? {

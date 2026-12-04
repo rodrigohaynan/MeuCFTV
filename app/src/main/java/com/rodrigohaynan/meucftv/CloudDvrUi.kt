@@ -86,9 +86,14 @@ private fun loginErrorMessage(error: Exception): String =
 
 /** Status do DVR (só aparece no celular que grava). */
 @Composable
-fun DvrStatusCard(hubEnabled: Boolean) {
+fun DvrStatusCard(hubEnabled: Boolean, cameras: List<SavedCamera> = emptyList()) {
     val context = LocalContext.current
     val cloud = remember { CloudStore(context).load() }
+
+    if (!hubEnabled) {
+        RemoteHubStatusCard(cloud = cloud, cameras = cameras)
+        return
+    }
     if (!cloud.dvrEnabled) return
 
     var dvrStatus by remember { mutableStateOf(DvrStatus.summary()) }
@@ -109,18 +114,116 @@ fun DvrStatusCard(hubEnabled: Boolean) {
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            Text("● Este celular é o Hub e está gravando", style = MaterialTheme.typography.titleSmall)
             Text(
-                if (hubEnabled) "● Este celular está gravando" else "Gravação parada",
-                style = MaterialTheme.typography.titleSmall
-            )
-            Text(
-                when {
-                    !hubEnabled -> "Ligue o Hub em Configurações para gravar."
-                    dvrStatus.isBlank() -> "Iniciando..."
-                    else -> dvrStatus
-                },
+                if (dvrStatus.isBlank()) "Iniciando..." else dvrStatus,
                 style = MaterialTheme.typography.bodySmall
             )
+        }
+    }
+}
+
+/**
+ * Neste celular o Hub está desligado (ele só assiste). Pergunta ao celular Hub,
+ * pela rede, como está a gravação lá e explica o que falta.
+ */
+@Composable
+private fun RemoteHubStatusCard(cloud: CloudConfig, cameras: List<SavedCamera>) {
+    val hubs = cameras.filter {
+        it.config.rtspPath == PhoneLiveServer.PATH &&
+            it.config.host.isNotBlank() &&
+            it.config.host != "127.0.0.1" &&
+            it.config.password.isNotBlank()
+    }
+
+    var title by remember { mutableStateOf("Gravação é feita pelo celular Hub") }
+    var lines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var tips by remember { mutableStateOf<List<String>>(emptyList()) }
+    var checking by remember { mutableStateOf(hubs.isNotEmpty()) }
+
+    LaunchedEffect(hubs.map { it.config.host + it.config.password }) {
+        if (hubs.isEmpty()) {
+            checking = false
+            return@LaunchedEffect
+        }
+        while (true) {
+            var answered = false
+            val problems = ArrayList<String>()
+            for (hub in hubs) {
+                val result = withContext(Dispatchers.IO) {
+                    HubStatusProbe.fetch(hub.config.host, hub.config.password, hub.config.rtspPort)
+                }
+                when (result) {
+                    is HubStatusProbe.Result.Ok -> {
+                        title = "Celular Hub: ${hub.config.name} (${hub.config.host})"
+                        lines = result.lines
+                        tips = HubStatusProbe.advice(
+                            result.lines,
+                            if (cloud.isDrive) cloud.driveEmail else "",
+                            cameras
+                        )
+                        answered = true
+                    }
+
+                    HubStatusProbe.Result.OldVersion ->
+                        problems += "${hub.config.name}: atualize o MeuCFTV nele para ver a situação daqui."
+
+                    HubStatusProbe.Result.WrongPassword ->
+                        problems += "${hub.config.name}: senha ao vivo incorreta."
+
+                    is HubStatusProbe.Result.Unreachable ->
+                        problems += "${hub.config.name} (${hub.config.host}): não respondeu. " +
+                            "Se o IP dele mudou, use Procurar na rede > Atualizar IP."
+                }
+                if (answered) break
+            }
+            if (!answered) {
+                title = "Não consegui falar com o celular Hub"
+                lines = emptyList()
+                tips = problems
+            }
+            checking = false
+            delay(30_000)
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            when {
+                hubs.isEmpty() -> Text(
+                    "Este celular só assiste (Hub desligado aqui). Quem grava é o celular que fica " +
+                        "em casa com o Hub ligado. Adicione-o em Configurações > Câmeras > Procurar na rede " +
+                        "para ver aqui a situação da gravação dele.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+
+                checking -> Text("Consultando o celular Hub...", style = MaterialTheme.typography.bodySmall)
+
+                else -> {
+                    if (lines.isNotEmpty()) {
+                        Text(lines.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+                    }
+                    tips.forEach { tip ->
+                        Text(
+                            "⚠ $tip",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (lines.isNotEmpty() && tips.isEmpty()) {
+                        Text("Tudo certo no Hub.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
         }
     }
 }
@@ -587,13 +690,14 @@ private class VideoHolder {
 fun RecordingsScreen(
     hubEnabled: Boolean,
     onOpenSettings: () -> Unit,
-    preferredCamera: String? = null
+    preferredCamera: String? = null,
+    cameras: List<SavedCamera> = emptyList()
 ) {
     val context = LocalContext.current
     val cloud = remember { CloudStore(context).load() }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        DvrStatusCard(hubEnabled = hubEnabled)
+        DvrStatusCard(hubEnabled = hubEnabled, cameras = cameras)
 
         if (!cloud.isConfigured) {
             Card(modifier = Modifier.fillMaxWidth()) {

@@ -81,6 +81,9 @@ object PhoneLiveServer {
     @Volatile private var server: ServerSocket? = null
     @Volatile private var password = ""
     @Volatile private var cameraName = "Celular"
+
+    /** Situação da gravação neste Hub, mandada aos outros celulares no OPTIONS. */
+    @Volatile var statusProvider: () -> String = { "" }
     @Volatile private var sps: ByteArray? = null
     @Volatile private var pps: ByteArray? = null
 
@@ -229,7 +232,10 @@ object PhoneLiveServer {
                     "200 OK",
                     listOf(
                         "Public: OPTIONS, DESCRIBE, SETUP, PLAY, GET_PARAMETER, SET_PARAMETER, TEARDOWN",
-                        nameHeader
+                        nameHeader,
+                        "${HubStatusProbe.HEADER}: " + HubStatusProbe.encode(
+                            runCatching { statusProvider() }.getOrDefault("")
+                        )
                     )
                 )
 
