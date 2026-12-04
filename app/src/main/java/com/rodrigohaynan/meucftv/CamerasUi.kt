@@ -162,7 +162,13 @@ fun CamerasManagerCard(
                                 }
                             }
                         ) {
-                            Text(if (confirmRemove == camera.id) "Confirmar remoção" else "Remover")
+                            Text(
+                                when {
+                                    confirmRemove != camera.id -> "Remover"
+                                    camera.id == PhoneCameraSync.LOCAL_ID -> "Confirmar: desligar câmera deste celular"
+                                    else -> "Confirmar remoção"
+                                }
+                            )
                         }
                     }
                 }

@@ -6,6 +6,12 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+
+## v0.15.1 — remover a câmera deste celular de vez
+
+- Remover da lista a câmera do próprio celular agora desliga "Usar este celular como câmera"; antes ela voltava sozinha. As outras câmeras não são afetadas.
+- O Hub publica a pasta das suas gravações; o mosaico não mostra mais a câmera do Hub duas vezes (ao vivo + "nuvem") e o botão Nuvem abre a pasta certa mesmo com nome diferente.
+
 ## v0.15.0 — acesso remoto (fora de casa) sem Tailscale
 
 - O celular que assiste se liga direto ao celular Hub pela internet (WebRTC, como chamada de vídeo). O convite passa por um arquivinho na nuvem do usuário (R2 ou Drive) — sem servidor próprio.

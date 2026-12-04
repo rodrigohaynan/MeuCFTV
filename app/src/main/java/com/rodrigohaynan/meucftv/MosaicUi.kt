@@ -76,7 +76,7 @@ fun MosaicView(
     var cloudCameras by remember { mutableStateOf<List<String>>(emptyList()) }
 
     val liveCameras = cameras.filter { it.config.isConfigured }
-    val liveSlugs = liveCameras.map { cameraSlug(it.config.name) }.toSet()
+    val liveSlugs = liveCameras.map { PhoneCameraSync.cloudFolder(context, it.config) }.toSet()
 
     LaunchedEffect(cloud) {
         if (!cloud.isConfigured) return@LaunchedEffect

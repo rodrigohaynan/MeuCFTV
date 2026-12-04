@@ -693,7 +693,11 @@ private fun MeuCftvApp() {
                         RecordingsScreen(
                             hubEnabled = hubEnabled,
                             onOpenSettings = { selectTab(TAB_SETTINGS) },
-                            preferredCamera = if (config.isConfigured) cameraSlug(config.name) else null,
+                            preferredCamera = if (config.isConfigured) {
+                                PhoneCameraSync.cloudFolder(context, config)
+                            } else {
+                                null
+                            },
                             cameras = cameras
                         )
                     }
@@ -728,7 +732,12 @@ private fun MeuCftvApp() {
                             onRemove = { camera ->
                                 if (camera.id == selectedCameraId) stopLiveActivity()
                                 registry.remove(camera.id)
-                                if (camera.config.rtspPath == PhoneLiveServer.PATH) {
+                                if (camera.id == PhoneCameraSync.LOCAL_ID) {
+                                    // Câmera DESTE celular: desliga, senão ela volta sozinha na lista.
+                                    val off = PhoneCameraStore(context).load().copy(enabled = false)
+                                    PhoneCameraStore(context).save(off)
+                                    phoneCamera = off
+                                } else if (camera.config.rtspPath == PhoneLiveServer.PATH) {
                                     val others = registry.list().any {
                                         it.config.rtspPath == PhoneLiveServer.PATH &&
                                             it.config.password == camera.config.password
@@ -737,7 +746,12 @@ private fun MeuCftvApp() {
                                     if (!others) PhoneCameraSync.dismiss(context, camera.config.password)
                                 }
                                 refreshCameras()
-                                status = "Câmera ${camera.config.name} removida"
+                                status = if (camera.id == PhoneCameraSync.LOCAL_ID) {
+                                    "Câmera deste celular desligada e removida da lista. As outras câmeras continuam." +
+                                        if (hubEnabled) " Se este celular não fica em casa, pode tocar em Parar Hub." else ""
+                                } else {
+                                    "Câmera ${camera.config.name} removida"
+                                }
                                 reloadHubDvr()
                             },
                             onToggleDvr = { camera ->

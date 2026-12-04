@@ -42,6 +42,8 @@ object PhoneCameraSync {
                 ?.let { HubInfo.parse(it) }
 
             if (info != null && info.addresses.isNotEmpty() && info.password.isNotBlank()) {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_HUB_SLUG, info.slug).apply()
                 val host = pickReachable(info)
                 val hubHosts = info.addresses.map { it.address }.toSet()
 
@@ -85,6 +87,22 @@ object PhoneCameraSync {
 
     private const val PREFS = "meucftv_phone_sync"
     private const val KEY_DISMISSED = "dismissed"
+    private const val KEY_HUB_SLUG = "hub_slug"
+
+    /** Pasta na nuvem das gravações da câmera do celular Hub (ex.: "Celular-Note-12"). */
+    fun hubSlug(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_HUB_SLUG, "").orEmpty()
+
+    /** Pasta na nuvem com as gravações desta câmera da lista. */
+    fun cloudFolder(context: Context, camera: CameraConfig): String {
+        if (camera.rtspPath == PhoneLiveServer.PATH) {
+            if (camera.host == "127.0.0.1") {
+                return cameraSlug(PhoneCameraStore(context).load().name)
+            }
+            hubSlug(context).takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return cameraSlug(camera.name)
+    }
 
     private fun key(password: String) = password.hashCode().toString()
 

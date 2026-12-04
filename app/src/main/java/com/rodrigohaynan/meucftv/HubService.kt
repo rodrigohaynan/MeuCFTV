@@ -47,6 +47,8 @@ class HubService : Service() {
     private var phoneRecorder:
         PhoneCameraRecorder? = null
 
+    private var phoneSlug = ""
+
     // A câmera/microfone do celular só podem ser ligados com o app aberto
     // (regra do Android 11+). Fica true quando o pedido vem da tela.
     private var cameraAllowed =
@@ -328,6 +330,7 @@ class HubService : Service() {
             slug = "$slug-celular"
         }
 
+        phoneSlug = slug
         phoneRecorder = PhoneCameraRecorder(
             context = this,
             settings = settings,
@@ -395,7 +398,8 @@ class HubService : Service() {
         return HubInfo.toJson(
             settings.name,
             settings.livePassword,
-            HubNetworkInfo.addresses()
+            HubNetworkInfo.addresses(),
+            phoneSlug
         )
     }
 

@@ -19,12 +19,15 @@ object HubInfo {
     data class Data(
         val name: String,
         val password: String,
-        val addresses: List<HubAddress>
+        val addresses: List<HubAddress>,
+        /** Pasta das gravações da câmera do Hub na nuvem. */
+        val slug: String = ""
     )
 
-    fun toJson(name: String, password: String, addresses: List<HubAddress>): String =
+    fun toJson(name: String, password: String, addresses: List<HubAddress>, slug: String = ""): String =
         org.json.JSONObject()
             .put("name", name)
+            .put("slug", slug)
             .put("port", PhoneLiveServer.PORT)
             .put("path", PhoneLiveServer.PATH)
             .put("user", PhoneLiveServer.USER)
@@ -60,7 +63,8 @@ object HubInfo {
         Data(
             name = json.optString("name").ifBlank { "Celular" },
             password = json.optString("password"),
-            addresses = addresses
+            addresses = addresses,
+            slug = json.optString("slug").ifBlank { cameraSlug(json.optString("name").ifBlank { "Celular" }) }
         )
     }.getOrNull()
 }
