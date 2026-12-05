@@ -8,6 +8,13 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+
+## v0.15.3 — acesso remoto explica quando não conecta
+
+- O Hub grava um sinal de vida na nuvem a cada minuto. Fora de casa, o app avisa se o Hub está sem sinal (e desde quando) ou se os dois celulares estão em nuvens diferentes, em vez de ficar "Chamando o celular Hub...".
+- Quando não conecta, a tela mostra o motivo e o botão "Tentar de novo".
+- Fora de casa, a tela de uma câmera começa em SD (menos dados, conexão mais firme); toque em FHD para trocar.
+
 ## v0.15.2 — celular antigo só como câmera
 
 - O Hub pode ser iniciado só com a câmera do celular (sem câmera Yoosee cadastrada).

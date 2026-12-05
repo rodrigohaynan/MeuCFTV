@@ -233,11 +233,13 @@ fun friendlyRtspError(message: String?, config: CameraConfig): String {
             "Usuário ou senha incorretos."
         viaTunnel ->
             "Sem resposta pelo acesso remoto. " + RemoteAccess.status
+        RemoteAccess.lastFailure != null && Rtc.isPrivate(config.host.trim()) ->
+            "Fora de casa: " + RemoteAccess.lastFailure
         text.contains("ECONNREFUSED") || text.contains("refused", ignoreCase = true) ->
             if (isPhone) "O celular de casa não está transmitindo a câmera." else "A câmera recusou a conexão."
         text.contains("EHOSTUNREACH") || text.contains("ENETUNREACH") ||
             text.contains("unreachable", ignoreCase = true) || text.contains("No route", ignoreCase = true) ->
-            "Sem caminho até a câmera. Fora de casa, use o Tailscale."
+            "Sem caminho até a câmera. Fora de casa, confira Configurações > Acesso remoto."
         text.contains("timed out", ignoreCase = true) || text.contains("timeout", ignoreCase = true) ||
             text.contains("after ") ->
             "A câmera não respondeu. Ela está ligada e na mesma rede?"

@@ -121,6 +121,7 @@ private fun MeuCftvApp() {
     var selectedCameraId by remember { mutableStateOf(registry.selected()?.id) }
     var config by remember { mutableStateOf(store.load()) }
     var liveHd by remember { mutableStateOf(true) }
+    var autoSdApplied by remember { mutableStateOf(false) }
     var cloudVersion by remember { mutableStateOf(0) }
     var phoneCamera by remember { mutableStateOf(PhoneCameraStore(context).load()) }
     var fullscreen by remember { mutableStateOf(false) }
@@ -424,6 +425,14 @@ private fun MeuCftvApp() {
                 status = it
             },
             onPlayingChanged = { livePlaying = it },
+            onRemote = { remote ->
+                // Fora de casa: começa em SD (menos dados e conexão mais firme).
+                if (remote && liveHd && !autoSdApplied) {
+                    autoSdApplied = true
+                    liveHd = false
+                    status = "Fora de casa: qualidade SD para economizar dados (toque em FHD para trocar)"
+                }
+            },
             modifier = modifier
         )
     }

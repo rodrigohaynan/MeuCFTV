@@ -41,6 +41,14 @@ import org.webrtc.SessionDescription
 internal object Rtc {
     const val OFFER_FILE = "_rtc_offer.json"
     const val ANSWER_FILE = "_rtc_answer.json"
+    /** O Hub escreve aqui a cada minuto: prova de que está vivo e nesta nuvem. */
+    const val ALIVE_FILE = "_hub_alive.json"
+
+    fun cloudLabel(cloud: CloudConfig): String =
+        if (cloud.isDrive) "Google Drive ${cloud.driveEmail}".trim() else "Cloudflare R2 (${cloud.bucket})"
+
+    fun clock(millis: Long): String =
+        java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale("pt", "BR")).format(java.util.Date(millis))
 
     @Volatile private var factory: PeerConnectionFactory? = null
 
@@ -282,6 +290,10 @@ object RemoteAccess {
 
     fun isTunnelPort(port: Int): Boolean = port in tunnelPorts
 
+    /** Motivo da última falha do acesso remoto (null = sem falha). */
+    @Volatile var lastFailure: String? = null
+        private set
+
     /** Contexto do app, para PTZ e interfone acharem o túnel. */
     @Volatile var appContext: Context? = null
 
@@ -299,6 +311,7 @@ object RemoteAccess {
     }
 
     fun route(context: Context, host: String, port: Int): Pair<String, Int> {
+        lastFailure = null
         if (host.isBlank() || host == "127.0.0.1" || host == "localhost") return host to port
         if (reachable(host, port)) return host to port
         if (!Rtc.isPrivate(host) || !Rtc.isEnabled(context)) return host to port
@@ -307,9 +320,11 @@ object RemoteAccess {
             val local = forwarder(context, host, port)
             // Liga ao Hub antes de o player começar (o player desiste em poucos segundos).
             ensurePeer(context)
+            lastFailure = null
             "127.0.0.1" to local.port
         } catch (error: Exception) {
             status = "Falhou: ${error.message ?: error.javaClass.simpleName}"
+            lastFailure = error.message ?: error.javaClass.simpleName
             host to port
         }
     }
@@ -389,6 +404,21 @@ object RemoteAccess {
         try {
             created.createDataChannel("ctrl", DataChannel.Init())
 
+            // O Hub dá sinal nesta nuvem? Evita esperar à toa e explica o motivo.
+            val alive = runCatching { store.getText(Rtc.ALIVE_FILE) }.getOrNull()
+                ?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?.takeIf { it.optString("device") != Rtc.deviceId(context) }
+            if (alive != null) {
+                val last = alive.optLong("time")
+                val minutes = (System.currentTimeMillis() - last) / 60_000L
+                if (last > 0 && minutes >= 5) {
+                    throw IOException(
+                        "o celular Hub (${alive.optString("hub").ifBlank { "Hub" }}) não dá sinal desde " +
+                            "${Rtc.clock(last)}. Ele está ligado, com internet e com o Hub ativo?"
+                    )
+                }
+            }
+
             status = "Preparando conexão..."
             val offer = Rtc.createSdp(created, offer = true)
             Rtc.setDescription(created, offer, local = true)
@@ -415,7 +445,14 @@ object RemoteAccess {
                     ?.takeIf { it.optString("id") == id }
             }
             if (answer == null) {
-                throw IOException("o celular Hub não respondeu (Hub ligado, com internet e app atualizado?)")
+                throw IOException(
+                    if (alive == null) {
+                        "nenhum Hub respondeu na nuvem deste celular (${Rtc.cloudLabel(cloud)}). " +
+                            "O celular de casa precisa usar a MESMA nuvem e a mesma conta, com o Hub ligado."
+                    } else {
+                        "o celular Hub não respondeu. Abra o MeuCFTV nele e confira a internet."
+                    }
+                )
             }
 
             Rtc.setDescription(
@@ -510,6 +547,7 @@ object RemoteAccessHost {
 
     private fun loop(context: Context, hubName: () -> String) {
         var lastId = ""
+        var lastAlive = 0L
         var storeKey = ""
         var store: ClipStore? = null
         val me = Rtc.deviceId(context)
@@ -536,6 +574,21 @@ object RemoteAccessHost {
                     ClipStores.create(context, cloud).also {
                         store = it
                         storeKey = key
+                    }
+                }
+
+                val now = System.currentTimeMillis()
+                if (now - lastAlive > ALIVE_EVERY_MS) {
+                    runCatching {
+                        activeStore.putText(
+                            Rtc.ALIVE_FILE,
+                            JSONObject()
+                                .put("time", now)
+                                .put("hub", hubName())
+                                .put("device", me)
+                                .toString()
+                        )
+                        lastAlive = now
                     }
                 }
 
@@ -635,5 +688,6 @@ object RemoteAccessHost {
     }
 
     private const val POLL_MS = 3_000L
+    private const val ALIVE_EVERY_MS = 60_000L
     private const val MAX_PEERS = 4
 }

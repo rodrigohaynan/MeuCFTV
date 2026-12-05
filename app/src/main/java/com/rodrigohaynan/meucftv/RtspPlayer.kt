@@ -2,6 +2,7 @@ package com.rodrigohaynan.meucftv
 
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilledTonalButton
@@ -34,13 +35,16 @@ fun RtspPlayer(
     onAudioDetected: () -> Unit,
     onStatus: (String) -> Unit,
     modifier: Modifier = Modifier,
-    onPlayingChanged: (Boolean) -> Unit = {}
+    onPlayingChanged: (Boolean) -> Unit = {},
+    onRemote: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
-    key(config.host, config.rtspPort, config.rtspPath, config.rtspUser, config.password) {
+    var attempt by remember { mutableStateOf(0) }
+    key(config.host, config.rtspPort, config.rtspPath, config.rtspUser, config.password, attempt) {
         // Em casa conecta direto; fora de casa, pelo acesso remoto (túnel até o Hub).
         var routed by remember { mutableStateOf<CameraConfig?>(null) }
         var waiting by remember { mutableStateOf("Conectando...") }
+        var failure by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(Unit) {
             onPlayingChanged(false)
             val job = launch {
@@ -51,20 +55,41 @@ fun RtspPlayer(
             }
             val result = withContext(Dispatchers.IO) { RemoteAccess.routeConfig(context, config) }
             job.cancel()
-            if (result != config) onStatus("Fora de casa: vídeo pelo acesso remoto")
+            val remote = result != config
+            onRemote(remote)
+            val reason = RemoteAccess.lastFailure
+            if (!remote && reason != null && Rtc.isPrivate(config.host.trim())) {
+                // Nem a rede de casa nem o acesso remoto: mostra o motivo, sem tentar à toa.
+                failure = reason
+                onStatus("Acesso remoto: $reason")
+                return@LaunchedEffect
+            }
+            if (remote) onStatus("Fora de casa: vídeo pelo acesso remoto")
             routed = result
         }
 
         val target = routed
+        val reason = failure
         if (target == null) {
             Box(modifier = modifier) {
-                Text(
-                    waiting,
-                    color = androidx.compose.ui.graphics.Color.White,
+                Column(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(16.dp)
-                )
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        if (reason != null) "Não deu para ver fora de casa: $reason" else waiting,
+                        color = androidx.compose.ui.graphics.Color.White,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                    if (reason != null) {
+                        androidx.compose.material3.Button(
+                            onClick = { attempt += 1 },
+                            modifier = Modifier.padding(top = 12.dp)
+                        ) { Text("Tentar de novo") }
+                    }
+                }
             }
         } else {
             RtspPlayerConnection(target, controller, onAudioDetected, onStatus, modifier, onPlayingChanged)
