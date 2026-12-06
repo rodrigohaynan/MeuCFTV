@@ -320,6 +320,18 @@ private fun MeuCftvApp() {
         status = "Câmera: ${camera.config.name}"
     }
 
+    // Conta: traz as câmeras da conta e aprende o IP de internet das redes delas.
+    LaunchedEffect(tab) {
+        val synced = withContext(Dispatchers.IO) {
+            runCatching {
+                val ok = AccountSync.syncNow(context)
+                AccountSync.learnPublicIps(context)
+                ok
+            }.getOrDefault(false)
+        }
+        if (synced) refreshCameras()
+    }
+
     // Câmera do celular Hub ao vivo: entra sozinha na lista de câmeras.
     LaunchedEffect(cloudVersion, phoneCamera, hubEnabled, tab) {
         val changed = withContext(Dispatchers.IO) {
@@ -727,6 +739,8 @@ private fun MeuCftvApp() {
                                 .fillMaxWidth()
                                 .height(150.dp)
                         )
+
+                        AccountCard(onCamerasChanged = { refreshCameras() })
 
                         CamerasManagerCard(
                             cameras = cameras,
@@ -1345,6 +1359,53 @@ internal fun CameraSettings(
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            if (draft.rtspPath != PhoneLiveServer.PATH) {
+                Text("Acesso pela internet (porta aberta no roteador)", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Opcional. Use quando não houver um celular Hub na rede desta câmera. No roteador " +
+                        "da casa dela, redirecione uma porta externa para ${draft.host.ifBlank { "o IP da câmera" }}:" +
+                        "${draft.rtspPort} (vídeo) e outra para a porta ${draft.onvifPort} (PTZ). " +
+                        "O IP de internet é aprendido sozinho quando um celular logado na conta está no Wi‑Fi " +
+                        "dela; se o roteador tiver DDNS, coloque o nome abaixo.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(
+                    value = draft.publicHost,
+                    onValueChange = { draft = draft.copy(publicHost = it.trim()) },
+                    label = { Text("DDNS do roteador (opcional)") },
+                    placeholder = { Text("casa.ddns.net") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = if (draft.publicRtspPort > 0) draft.publicRtspPort.toString() else "",
+                        onValueChange = { draft = draft.copy(publicRtspPort = it.toIntOrNull() ?: 0) },
+                        label = { Text("Porta externa vídeo") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = if (draft.publicOnvifPort > 0) draft.publicOnvifPort.toString() else "",
+                        onValueChange = { draft = draft.copy(publicOnvifPort = it.toIntOrNull() ?: 0) },
+                        label = { Text("Porta externa PTZ") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (draft.publicRtspPort > 0) {
+                    Text(
+                        if (draft.publicIp.isNotBlank()) {
+                            "IP de internet aprendido: ${draft.publicIp} (em ${HubHealth.clock(draft.publicIpAt)})"
+                        } else {
+                            "IP de internet ainda não aprendido: abra o app uma vez no Wi‑Fi desta câmera, " +
+                                "logado na conta."
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
 
             Text(
                 "Codec do microfone / talkback",

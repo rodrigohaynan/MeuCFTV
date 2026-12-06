@@ -13,6 +13,12 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+## Novidades da v0.18.0
+
+- **Conta MeuCFTV (login por e-mail):** crie a conta em Configurações › Conta MeuCFTV. As câmeras ficam salvas na conta e aparecem em qualquer celular logado. As senhas das câmeras vão criptografadas com a senha da conta (o servidor não consegue lê-las).
+- **Acesso pela porta do roteador:** em cada câmera, informe a porta externa aberta no roteador (e o DDNS, se tiver). O IP de internet da casa da câmera é aprendido sozinho quando um celular logado está no Wi‑Fi dela.
+- **Ordem de conexão:** rede local → porta do roteador → túnel pelo celular Hub.
+
 ## v0.17.1 — marca também na edição manual
 
 - A tela "Editar câmera" ganhou a escolha do app/marca: trocar para iCSee, Tapo etc. preenche portas, usuário e caminhos, e libera senha vazia para quem não é Yoosee.

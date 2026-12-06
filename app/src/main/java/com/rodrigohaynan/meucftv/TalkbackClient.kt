@@ -28,7 +28,7 @@ class TalkbackClient(
 ) {
     // Em casa: a câmera; fora de casa: o túnel do acesso remoto.
     private val endpoint: Pair<String, Int> by lazy {
-        RemoteAccess.routeAny(config.host, config.rtspPort)
+        RemoteAccess.routeAnyFor(config, config.rtspPort, config.publicRtspPort)
     }
 
     private val running = AtomicBoolean(false)

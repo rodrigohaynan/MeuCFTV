@@ -75,12 +75,15 @@ class CameraRegistry(private val context: Context) {
         if (selectedId == null || selectedId == fixed.id || cameras.size == 1) {
             select(fixed.id)
         }
+        // Conta logada: a câmera vai para a conta (e aparece nos outros celulares).
+        AccountSync.pushLater(context, fixed)
         return fixed
     }
 
     fun remove(id: String) {
         val cameras = list().filter { it.id != id }
         write(cameras)
+        AccountSync.deleteLater(context, id)
 
         if (prefs.getString(KEY_SELECTED, null) == id) {
             val next = cameras.firstOrNull()
@@ -101,32 +104,7 @@ class CameraRegistry(private val context: Context) {
             val array = JSONArray(text)
             (0 until array.length()).map { index ->
                 val json = array.getJSONObject(index)
-                SavedCamera(
-                    id = json.getString("id"),
-                    recordInDvr = json.optBoolean("recordInDvr", true),
-                    config = CameraConfig(
-                        name = json.optString("name", "Câmera"),
-                        host = json.optString("host"),
-                        rtspPort = json.optInt("rtspPort", 554),
-                        onvifPort = json.optInt("onvifPort", 5000),
-                        rtspPath = json.optString("rtspPath", "/onvif1"),
-                        rtspUser = json.optString("rtspUser", "admin"),
-                        onvifUser = json.optString("onvifUser", "administrator"),
-                        password = cipher.decrypt(json.optString("password")),
-                        talkbackCodec = runCatching {
-                            TalkbackCodec.valueOf(json.optString("talkbackCodec"))
-                        }.getOrDefault(TalkbackCodec.PCM16),
-                        brand = json.optString("brand").ifBlank {
-                            // Câmeras salvas antes da v0.17: palpite pela porta ONVIF.
-                            when (json.optInt("onvifPort", 5000)) {
-                                8899 -> "icsee"
-                                2020 -> "tapo"
-                                else -> "yoosee"
-                            }
-                        },
-                        subPath = json.optString("subPath", "")
-                    )
-                )
+                fromJson(json, cipher.decrypt(json.optString("password")))
             }
         }.getOrDefault(emptyList())
     }
@@ -134,28 +112,73 @@ class CameraRegistry(private val context: Context) {
     private fun write(cameras: List<SavedCamera>) {
         val array = JSONArray()
         cameras.forEach { camera ->
-            val c = camera.config
-            array.put(
-                JSONObject()
-                    .put("id", camera.id)
-                    .put("recordInDvr", camera.recordInDvr)
-                    .put("name", c.name)
-                    .put("host", c.host.trim())
-                    .put("rtspPort", c.rtspPort)
-                    .put("onvifPort", c.onvifPort)
-                    .put("rtspPath", if (c.rtspPath.startsWith("/")) c.rtspPath else "/${c.rtspPath}")
-                    .put("rtspUser", c.rtspUser)
-                    .put("onvifUser", c.onvifUser)
-                    .put("password", cipher.encrypt(c.password))
-                    .put("talkbackCodec", c.talkbackCodec.name)
-                    .put("brand", c.brand)
-                    .put("subPath", c.subPath)
-            )
+            array.put(toJson(camera).put("password", cipher.encrypt(camera.config.password)))
         }
         prefs.edit().putString(KEY_LIST, array.toString()).apply()
     }
 
+    /** Troca a lista toda (sincronização com a conta), sem disparar envio de volta. */
+    fun replaceAll(cameras: List<SavedCamera>) {
+        write(cameras)
+    }
+
     companion object {
+        /** Câmera em JSON, SEM a senha (cada destino criptografa do seu jeito). */
+        fun toJson(camera: SavedCamera): JSONObject {
+            val c = camera.config
+            return JSONObject()
+                .put("id", camera.id)
+                .put("recordInDvr", camera.recordInDvr)
+                .put("name", c.name)
+                .put("host", c.host.trim())
+                .put("rtspPort", c.rtspPort)
+                .put("onvifPort", c.onvifPort)
+                .put("rtspPath", if (c.rtspPath.startsWith("/")) c.rtspPath else "/${c.rtspPath}")
+                .put("rtspUser", c.rtspUser)
+                .put("onvifUser", c.onvifUser)
+                .put("talkbackCodec", c.talkbackCodec.name)
+                .put("brand", c.brand)
+                .put("subPath", c.subPath)
+                .put("publicHost", c.publicHost)
+                .put("publicRtspPort", c.publicRtspPort)
+                .put("publicOnvifPort", c.publicOnvifPort)
+                .put("publicIp", c.publicIp)
+                .put("publicIpAt", c.publicIpAt)
+        }
+
+        fun fromJson(json: JSONObject, password: String): SavedCamera =
+            SavedCamera(
+                id = json.getString("id"),
+                recordInDvr = json.optBoolean("recordInDvr", true),
+                config = CameraConfig(
+                    name = json.optString("name", "Câmera"),
+                    host = json.optString("host"),
+                    rtspPort = json.optInt("rtspPort", 554),
+                    onvifPort = json.optInt("onvifPort", 5000),
+                    rtspPath = json.optString("rtspPath", "/onvif1"),
+                    rtspUser = json.optString("rtspUser", "admin"),
+                    onvifUser = json.optString("onvifUser", "administrator"),
+                    password = password,
+                    talkbackCodec = runCatching {
+                        TalkbackCodec.valueOf(json.optString("talkbackCodec"))
+                    }.getOrDefault(TalkbackCodec.PCM16),
+                    brand = json.optString("brand").ifBlank {
+                        // Câmeras salvas antes da v0.17: palpite pela porta ONVIF.
+                        when (json.optInt("onvifPort", 5000)) {
+                            8899 -> "icsee"
+                            2020 -> "tapo"
+                            else -> "yoosee"
+                        }
+                    },
+                    subPath = json.optString("subPath", ""),
+                    publicHost = json.optString("publicHost", ""),
+                    publicRtspPort = json.optInt("publicRtspPort", 0),
+                    publicOnvifPort = json.optInt("publicOnvifPort", 0),
+                    publicIp = json.optString("publicIp", ""),
+                    publicIpAt = json.optLong("publicIpAt", 0L)
+                )
+            )
+
         private const val KEY_LIST = "cameras"
         private const val KEY_SELECTED = "selected_id"
         private const val KEY_MIGRATED = "migrated_v07"

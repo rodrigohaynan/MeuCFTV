@@ -16,7 +16,7 @@ class OnvifClient(
 ) {
     // Em casa: a câmera; fora de casa: o túnel do acesso remoto.
     private val endpoint: Pair<String, Int> by lazy {
-        RemoteAccess.routeAny(config.host, config.onvifPort)
+        RemoteAccess.routeAnyFor(config, config.onvifPort, config.publicOnvifPort)
     }
 
     @Volatile

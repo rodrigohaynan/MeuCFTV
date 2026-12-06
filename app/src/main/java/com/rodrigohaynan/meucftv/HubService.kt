@@ -197,8 +197,17 @@ class HubService : Service() {
         HubWatchdog.schedule(this)
         heartbeat.removeCallbacksAndMessages(null)
         heartbeat.post(object : Runnable {
+            var minutes = 0
             override fun run() {
                 HubHealth.ping(this@HubService)
+                // A cada 12 h: mantém a conta (Supabase grátis) ativa e o IP de internet das câmeras em dia.
+                if (minutes % 720 == 0) {
+                    Thread({
+                        AccountSync.keepAlive(this@HubService)
+                        AccountSync.learnPublicIps(this@HubService)
+                    }, "MeuCFTV-Conta").start()
+                }
+                minutes++
                 heartbeat.postDelayed(this, 60_000L)
             }
         })

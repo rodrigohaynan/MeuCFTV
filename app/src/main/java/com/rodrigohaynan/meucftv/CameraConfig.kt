@@ -21,8 +21,21 @@ data class CameraConfig(
     /** Marca/sistema da câmera (CameraBrand.id): define caminhos e portas padrão. */
     val brand: String = "yoosee",
     /** Caminho da imagem leve (SD). Vazio = descobrir pelo caminho principal. */
-    val subPath: String = ""
+    val subPath: String = "",
+    /** Acesso pela internet com porta aberta no roteador: nome DDNS (opcional). */
+    val publicHost: String = "",
+    /** Porta externa no roteador que leva à porta RTSP da câmera (0 = não usa). */
+    val publicRtspPort: Int = 0,
+    /** Porta externa para o ONVIF/PTZ (0 = não usa). */
+    val publicOnvifPort: Int = 0,
+    /** IP de internet da rede da câmera, aprendido sozinho quando um celular está nela. */
+    val publicIp: String = "",
+    val publicIpAt: Long = 0L
 ) {
+    /** Endereço de internet a tentar fora da rede da câmera (DDNS tem prioridade). */
+    val publicTarget: String?
+        get() = if (publicRtspPort <= 0) null else publicHost.trim().ifBlank { publicIp.trim() }.ifBlank { null }
+
     /** Yoosee exige a senha NVR; outras marcas podem ficar sem senha (padrão de fábrica). */
     val isConfigured: Boolean
         get() = host.isNotBlank() && (password.isNotBlank() || brand != "yoosee")

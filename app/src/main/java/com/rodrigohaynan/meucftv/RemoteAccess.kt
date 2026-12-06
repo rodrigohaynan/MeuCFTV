@@ -305,15 +305,49 @@ object RemoteAccess {
 
     /** Chamar fora da thread principal. */
     fun routeConfig(context: Context, config: CameraConfig): CameraConfig {
-        val (host, port) = route(context, config.host.trim(), config.rtspPort)
-        return if (host == config.host.trim() && port == config.rtspPort) config
-        else config.copy(host = host, rtspPort = port)
+        val (host, port) = routeFor(context, config, config.rtspPort, config.publicRtspPort)
+        return when {
+            host == config.host.trim() && port == config.rtspPort -> config
+            // Pela porta aberta no roteador: o ONVIF/PTZ também vai pela porta externa.
+            host == config.publicTarget && port == config.publicRtspPort -> config.copy(
+                host = host,
+                rtspPort = port,
+                onvifPort = if (config.publicOnvifPort > 0) config.publicOnvifPort else config.onvifPort
+            )
+            else -> config.copy(host = host, rtspPort = port)
+        }
     }
 
-    fun route(context: Context, host: String, port: Int): Pair<String, Int> {
+    /**
+     * Ordem: rede local → porta aberta no roteador (IP de internet/DDNS) → túnel pelo Hub.
+     * [localPort] é a porta na rede da câmera; [publicPort] a do roteador (0 = sem).
+     */
+    fun routeFor(context: Context, config: CameraConfig, localPort: Int, publicPort: Int): Pair<String, Int> {
+        val host = config.host.trim()
+        lastFailure = null
+        if (host.isBlank() || host == "127.0.0.1" || host == "localhost") return host to localPort
+        if (reachable(host, localPort)) return host to localPort
+        val target = config.publicTarget
+        if (target != null && publicPort > 0) {
+            status = "Fora de casa: tentando a porta do roteador ($target:$publicPort)..."
+            if (reachable(target, publicPort, 3_000)) {
+                status = "Conectado pela porta do roteador"
+                return target to publicPort
+            }
+        }
+        return route(context, host, localPort, checkDirect = false)
+    }
+
+    /** Para PTZ e interfone (sem Context): mesma ordem do [routeFor]. */
+    fun routeAnyFor(config: CameraConfig, localPort: Int, publicPort: Int): Pair<String, Int> {
+        val context = appContext ?: return config.host.trim() to localPort
+        return routeFor(context, config, localPort, publicPort)
+    }
+
+    fun route(context: Context, host: String, port: Int, checkDirect: Boolean = true): Pair<String, Int> {
         lastFailure = null
         if (host.isBlank() || host == "127.0.0.1" || host == "localhost") return host to port
-        if (reachable(host, port)) return host to port
+        if (checkDirect && reachable(host, port)) return host to port
         if (!Rtc.isPrivate(host) || !Rtc.isEnabled(context)) return host to port
         if (!CloudStore(context).load().isConfigured) return host to port
         return try {
@@ -351,9 +385,9 @@ object RemoteAccess {
         }
     }
 
-    private fun reachable(host: String, port: Int): Boolean =
+    private fun reachable(host: String, port: Int, timeoutMs: Int = 1_200): Boolean =
         runCatching {
-            Socket().use { it.connect(InetSocketAddress(host, port), 1_200) }
+            Socket().use { it.connect(InetSocketAddress(host, port), timeoutMs) }
             true
         }.getOrDefault(false)
 
