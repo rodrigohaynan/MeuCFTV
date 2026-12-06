@@ -12,23 +12,28 @@
 <div class="wrap">
 <a class="marca" href="./"><img src="logo.png" alt="">MeuCFTV <span>Hub</span></a>
 <h1>Política de Privacidade</h1>
-<p>Última atualização: 4 de dezembro de 2026</p>
+<p>Última atualização: 6 de dezembro de 2026</p>
 </div>
 </header>
 <main class="wrap">
-<p>Esta política explica quais dados o aplicativo Android <b>MeuCFTV Hub</b> ("app") usa e como. O app é desenvolvido por Rodrigo Haynan Passos Amaral (Cotidiana Soluções). O desenvolvedor não opera servidores que recebam os seus vídeos ou dados pessoais.</p>
+<p>Esta política explica quais dados o aplicativo Android <b>MeuCFTV Hub</b> ("app") usa e como. O app é desenvolvido por Rodrigo Haynan Passos Amaral (Cotidiana Soluções). O desenvolvedor não opera servidores que recebam os seus vídeos. Se você criar uma Conta MeuCFTV (opcional), a lista das suas câmeras fica guardada num banco de dados, como explicado abaixo.</p>
 
 <h2>Dados que o app usa</h2>
 <ul>
 <li><b>Imagens e som das câmeras:</b> o vídeo e o áudio das câmeras que você cadastra (como câmeras Yoosee) e, se você ligar essa opção, da câmera e do microfone do próprio celular.</li>
 <li><b>Configurações das câmeras:</b> endereço na rede, usuário e senha das câmeras. Ficam guardados só no celular, com as senhas criptografadas pelo Android Keystore.</li>
 <li><b>Conta Google:</b> o seu endereço de e-mail, usado apenas para mostrar em qual conta as gravações estão.</li>
+<li><b>Conta MeuCFTV (opcional):</b> e-mail e senha de login. A senha é guardada pelo serviço de autenticação apenas em forma cifrada (hash).</li>
 <li><b>Credenciais do Cloudflare R2</b> (se você escolher essa nuvem): ficam só no celular, criptografadas.</li>
 </ul>
 
 <h2>Como o app usa o Google Drive</h2>
 <p>Com a sua permissão, o app usa o acesso <b>drive.file</b>, que só permite ver e alterar arquivos criados pelo próprio app. Ele cria a pasta <b>MeuCFTV</b> no seu Drive e grava nela os clipes de vídeo, além de arquivos pequenos de configuração usados para os seus celulares se encontrarem. O app não lê nem altera nenhum outro arquivo do seu Drive.</p>
 <p>O uso e a transferência, para qualquer outro app, de informações recebidas das APIs do Google seguem a <a href="https://developers.google.com/terms/api-services-user-data-policy">Política de Dados do Usuário dos Serviços de API do Google</a>, incluindo os requisitos de Uso Limitado.</p>
+
+<h2>Conta MeuCFTV</h2>
+<p>A conta é opcional e serve para as suas câmeras aparecerem em qualquer celular em que você entrar. Ela é hospedada no Supabase (servidores em São Paulo). Ficam guardados: o seu e-mail, a lista das câmeras (nome, endereço, portas e marca), o endereço IP de internet das redes das câmeras com porta aberta no roteador e a data do último acesso. As <b>senhas das câmeras</b> são criptografadas no próprio celular com uma chave tirada da senha da sua conta antes de serem enviadas; nem o desenvolvedor nem o Supabase conseguem lê-las. Cada conta só consegue ver as próprias câmeras.</p>
+<p>Para apagar a conta e todos os dados dela, envie um e-mail para o contato no fim desta página a partir do endereço cadastrado.</p>
 
 <h2>Para onde os dados vão</h2>
 <ul>

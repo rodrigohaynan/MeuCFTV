@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conta confirmada — MeuCFTV Hub</title>
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header>
+<div class="wrap">
+<a class="marca" href="./"><img src="logo.png" alt="">MeuCFTV <span>Hub</span></a>
+<h1 id="titulo">Conta confirmada</h1>
+<p id="sub">Seu e-mail foi confirmado.</p>
+</div>
+</header>
+<main class="wrap">
+<div id="ok">
+<h2>Pronto, agora é só entrar</h2>
+<ol>
+<li>Volte ao app <b>MeuCFTV</b> no celular.</li>
+<li>Abra <b>Configurações › Conta MeuCFTV</b>.</li>
+<li>Digite o mesmo e-mail e senha e toque em <b>Entrar</b>.</li>
+</ol>
+<p>As câmeras deste celular vão para a sua conta e aparecem em qualquer outro celular em que você entrar.</p>
+</div>
+<div id="nova" hidden>
+<h2>Crie a nova senha</h2>
+<form id="form">
+<p><input id="senha" type="password" minlength="6" required placeholder="Nova senha (mín. 6 caracteres)" style="width:100%;padding:10px;font-size:16px"></p>
+<p><button type="submit" style="padding:10px 18px;font-size:16px">Salvar nova senha</button></p>
+</form>
+<p id="novaMsg"></p>
+<p>Depois, entre no app com a nova senha. As senhas das câmeras precisam ser digitadas de novo em cada câmera, porque elas eram protegidas pela senha antiga.</p>
+</div>
+<div id="erro" hidden>
+<h2>O link não funcionou</h2>
+<p id="msg">Ele pode ter expirado ou já ter sido usado.</p>
+<p>No app, tente <b>Entrar</b> mesmo assim. Se aparecer “Confirme o e-mail”, toque em <b>Criar conta</b> de novo com o mesmo e-mail para receber outro link.</p>
+</div>
+</main>
+<footer>
+<div class="wrap"><a href="./">Página inicial do MeuCFTV Hub</a> · <a href="privacidade.html">Privacidade</a></div>
+</footer>
+<script>
+var SB_URL = 'https://hyfkeevomrgvwzvogdhh.supabase.co', SB_KEY = 'sb_publishable_7FgppA47EBeLDfWQRe7xIA_JNoYxTjb';
+(function () {
+  var q = new URLSearchParams((location.hash || '').replace(/^#/, '') + '&' + location.search.replace(/^\?/, ''));
+  var err = q.get('error_description') || q.get('error');
+  var type = q.get('type');
+  if (err) {
+    document.getElementById('ok').hidden = true;
+    document.getElementById('erro').hidden = false;
+    document.getElementById('titulo').textContent = 'Não foi possível confirmar';
+    document.getElementById('sub').textContent = 'Veja abaixo como resolver.';
+    document.getElementById('msg').textContent = err.replace(/\+/g, ' ');
+  } else if (type === 'recovery') {
+    var token = q.get('access_token');
+    document.getElementById('ok').hidden = true;
+    document.getElementById('nova').hidden = false;
+    document.getElementById('titulo').textContent = 'Redefinir a senha';
+    document.getElementById('sub').textContent = 'Conta MeuCFTV';
+    document.getElementById('form').onsubmit = function (e) {
+      e.preventDefault();
+      var msg = document.getElementById('novaMsg');
+      msg.textContent = 'Salvando...';
+      fetch(SB_URL + '/auth/v1/user', {
+        method: 'PUT',
+        headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: document.getElementById('senha').value })
+      }).then(function (r) {
+        msg.textContent = r.ok ? 'Senha alterada! Volte ao app e entre com a nova senha.'
+                               : 'Não deu certo (o link pode ter expirado). Peça outro em “Esqueci a senha”.';
+        if (r.ok) document.getElementById('form').hidden = true;
+      }).catch(function () { msg.textContent = 'Sem conexão. Tente de novo.'; });
+    };
+  }
+  // Não deixa o token de acesso na barra de endereços.
+  if (location.hash) history.replaceState(null, '', location.pathname);
+})();
+</script>
+</body>
+</html>
