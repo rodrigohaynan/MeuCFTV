@@ -30,7 +30,9 @@ class SecureCameraStore(context: Context) {
                     TalkbackCodec.PCM16.name
                 ) ?: TalkbackCodec.PCM16.name
             )
-        }.getOrDefault(TalkbackCodec.PCM16)
+        }.getOrDefault(TalkbackCodec.PCM16),
+        brand = prefs.getString("brand", "yoosee") ?: "yoosee",
+        subPath = prefs.getString("sub_path", "") ?: ""
     )
 
     fun save(config: CameraConfig) {
@@ -47,6 +49,8 @@ class SecureCameraStore(context: Context) {
                 "talkback_codec",
                 config.talkbackCodec.name
             )
+            .putString("brand", config.brand)
+            .putString("sub_path", config.subPath)
             .apply()
     }
 

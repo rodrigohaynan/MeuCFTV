@@ -356,12 +356,11 @@ private fun MeuCftvApp() {
         tab = newTab
     }
 
-    val hdAvailable =
-        config.rtspPath.trim().trim('/').lowercase() in setOf("onvif1", "onvif2")
+    val hdAvailable = config.subStreamPath != null
 
     val liveConfig =
         if (hdAvailable) {
-            config.copy(rtspPath = if (liveHd) "/onvif1" else "/onvif2")
+            config.copy(rtspPath = if (liveHd) config.mainStreamPath else config.subStreamPath ?: config.mainStreamPath)
         } else {
             config
         }
@@ -1268,8 +1267,16 @@ internal fun CameraSettings(
             OutlinedTextField(
                 value = draft.rtspPath,
                 onValueChange = { draft = draft.copy(rtspPath = it) },
-                label = { Text("Caminho RTSP") },
+                label = { Text("Caminho RTSP (HD)") },
                 placeholder = { Text("/onvif1") },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = draft.subPath,
+                onValueChange = { draft = draft.copy(subPath = it) },
+                label = { Text("Caminho da imagem leve (SD), opcional") },
+                placeholder = { Text(draft.subStreamPath ?: "/onvif2") },
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -1290,7 +1297,7 @@ internal fun CameraSettings(
             OutlinedTextField(
                 value = draft.password,
                 onValueChange = { draft = draft.copy(password = it) },
-                label = { Text("Senha NVR") },
+                label = { Text(if (draft.brand == "yoosee") "Senha NVR" else "Senha") },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1332,7 +1339,7 @@ internal fun CameraSettings(
 
             Button(
                 onClick = { onSave(draft) },
-                enabled = draft.host.isNotBlank() && draft.password.isNotBlank(),
+                enabled = draft.isConfigured,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Salvar câmera")

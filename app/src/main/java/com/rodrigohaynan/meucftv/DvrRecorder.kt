@@ -92,7 +92,7 @@ class DvrRecorder(
     }
 
     private fun streamPath(): String {
-        val path = if (cloud.useSubStream) "/onvif2" else camera.rtspPath
+        val path = if (cloud.useSubStream) camera.subStreamPath ?: camera.mainStreamPath else camera.mainStreamPath
         return if (path.startsWith("/")) path else "/$path"
     }
 

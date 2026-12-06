@@ -68,8 +68,30 @@ fun CamerasManagerCard(
     isHub: Boolean = true
 ) {
     var editing by remember { mutableStateOf<SavedCamera?>(null) }
+    var quickAdd by remember { mutableStateOf<DiscoveredCamera?>(null) }
     var searching by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf<String?>(null) }
+
+    val pending = quickAdd
+    if (pending != null && editing == null) {
+        CameraQuickAdd(
+            initialHost = pending.host,
+            initialName = pending.name.takeIf { it.isNotBlank() && it != "NVT" && pending.host.isNotBlank() }
+                ?: "Câmera ${cameras.size + 1}",
+            initialBrand = if (pending.host.isBlank()) CameraBrand.YOOSEE else CameraBrand.guess(pending),
+            onvifPort = pending.onvifPort,
+            onSave = { config ->
+                onSave(SavedCamera(id = "cam-${System.currentTimeMillis()}", config = config))
+                quickAdd = null
+            },
+            onManual = { config ->
+                editing = SavedCamera(id = "cam-${System.currentTimeMillis()}", config = config)
+                quickAdd = null
+            },
+            onCancel = { quickAdd = null }
+        )
+        return
+    }
 
     val current = editing
     if (current != null) {
@@ -198,10 +220,8 @@ fun CamerasManagerCard(
                 Button(onClick = { searching = true }) { Text("Procurar na rede") }
                 OutlinedButton(
                     onClick = {
-                        editing = SavedCamera(
-                            id = "cam-${System.currentTimeMillis()}",
-                            config = CameraConfig(name = "Câmera ${cameras.size + 1}")
-                        )
+                        // Sem busca: escolhe a marca e digita o IP.
+                        quickAdd = DiscoveredCamera(host = "", onvifPort = null, rtspOpen = false, name = "", hardware = "")
                     }
                 ) {
                     Text("Adicionar manual")
@@ -245,15 +265,9 @@ fun CamerasManagerCard(
                         recordInDvr = false
                     )
                 } else {
-                    SavedCamera(
-                        id = "cam-${System.currentTimeMillis()}",
-                        config = CameraConfig(
-                            name = found.name.ifBlank { "Câmera ${cameras.size + 1}" }.take(30),
-                            host = found.host,
-                            onvifPort = found.onvifPort ?: 5000,
-                            password = ""
-                        )
-                    )
+                    // Câmera de segurança: tela simples (marca + senha), o resto é automático.
+                    quickAdd = found
+                    null
                 }
                 searching = false
             },
@@ -349,8 +363,9 @@ private fun DiscoveryCard(
 
             if (list != null && list.isNotEmpty()) {
                 Text(
-                    "Ao adicionar, digite a senha NVR definida no app Yoosee. " +
-                        "Para o celular Hub, use a senha mostrada em \"Câmera deste celular\" nele.",
+                    "Ao adicionar, escolha o app da câmera (Yoosee, iCSee, Intelbras, Tapo...) e digite " +
+                        "a senha dela; o MeuCFTV descobre o resto sozinho. Para o celular Hub, use a " +
+                        "senha mostrada em \"Câmera deste celular\" nele.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }

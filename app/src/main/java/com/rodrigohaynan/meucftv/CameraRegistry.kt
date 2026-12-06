@@ -115,7 +115,9 @@ class CameraRegistry(private val context: Context) {
                         password = cipher.decrypt(json.optString("password")),
                         talkbackCodec = runCatching {
                             TalkbackCodec.valueOf(json.optString("talkbackCodec"))
-                        }.getOrDefault(TalkbackCodec.PCM16)
+                        }.getOrDefault(TalkbackCodec.PCM16),
+                        brand = json.optString("brand", "yoosee").ifBlank { "yoosee" },
+                        subPath = json.optString("subPath", "")
                     )
                 )
             }
@@ -139,6 +141,8 @@ class CameraRegistry(private val context: Context) {
                     .put("onvifUser", c.onvifUser)
                     .put("password", cipher.encrypt(c.password))
                     .put("talkbackCodec", c.talkbackCodec.name)
+                    .put("brand", c.brand)
+                    .put("subPath", c.subPath)
             )
         }
         prefs.edit().putString(KEY_LIST, array.toString()).apply()

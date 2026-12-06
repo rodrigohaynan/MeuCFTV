@@ -11,8 +11,8 @@ android {
         applicationId = "com.rodrigohaynan.meucftv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 41
-        versionName = "0.16.1"
+        versionCode = 42
+        versionName = "0.17.0"
 
         // Só celulares ARM (todos os atuais): deixa o APK menor com o WebRTC.
         ndk {

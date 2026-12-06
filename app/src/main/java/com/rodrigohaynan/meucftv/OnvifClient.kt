@@ -68,6 +68,54 @@ class OnvifClient(
         }
     }
 
+    /**
+     * Endereços RTSP que a própria câmera informa (padrão ONVIF), na ordem dos perfis:
+     * normalmente o primeiro é a imagem HD e o segundo a SD. Funciona com quase toda marca.
+     */
+    fun streamUris(): List<String> {
+        val deviceUrl = "http://${endpoint.first}:${endpoint.second}/onvif/device_service"
+        val capabilitiesXml = postSoap(
+            url = deviceUrl,
+            action = ACTION_GET_CAPABILITIES,
+            body = """
+                <tds:GetCapabilities>
+                    <tds:Category>Media</tds:Category>
+                </tds:GetCapabilities>
+            """.trimIndent()
+        )
+        val mediaUrl = normalizeServiceUrl(
+            extractServiceXAddr(capabilitiesXml, "Media"),
+            "/onvif/media_service"
+        )
+        val profilesXml = postSoap(
+            url = mediaUrl,
+            action = ACTION_GET_PROFILES,
+            body = "<trt:GetProfiles />"
+        )
+        val tokens = PROFILE_TOKEN_REGEX.findAll(profilesXml).map { it.groupValues[1] }.distinct().take(3).toList()
+        return tokens.mapNotNull { token ->
+            runCatching {
+                val xml = postSoap(
+                    url = mediaUrl,
+                    action = ACTION_GET_STREAM_URI,
+                    body = """
+                        <trt:GetStreamUri>
+                            <trt:StreamSetup>
+                                <tt:Stream>RTP-Unicast</tt:Stream>
+                                <tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport>
+                            </trt:StreamSetup>
+                            <trt:ProfileToken>${xmlEscape(token)}</trt:ProfileToken>
+                        </trt:GetStreamUri>
+                    """.trimIndent()
+                )
+                STREAM_URI_REGEX.find(xml)?.groupValues?.getOrNull(1)
+                    ?.replace("&amp;", "&")
+                    ?.trim()
+                    ?.takeIf { it.startsWith("rtsp://", ignoreCase = true) }
+            }.getOrNull()
+        }
+    }
+
     suspend fun testConnection(): String {
         val current = ensureSession()
         return "ONVIF conectado • PTZ disponível • perfil ${current.profileToken}"
@@ -296,6 +344,12 @@ class OnvifClient(
             "http://www.onvif.org/ver10/device/wsdl/GetCapabilities"
         private const val ACTION_GET_PROFILES =
             "http://www.onvif.org/ver10/media/wsdl/GetProfiles"
+        private const val ACTION_GET_STREAM_URI =
+            "http://www.onvif.org/ver10/media/wsdl/GetStreamUri"
+        private val STREAM_URI_REGEX = Regex(
+            """<(?:[A-Za-z0-9_]+:)?Uri>\s*([^<]+?)\s*</(?:[A-Za-z0-9_]+:)?Uri>""",
+            RegexOption.IGNORE_CASE
+        )
         private const val ACTION_CONTINUOUS_MOVE =
             "http://www.onvif.org/ver20/ptz/wsdl/ContinuousMove"
         private const val ACTION_STOP =

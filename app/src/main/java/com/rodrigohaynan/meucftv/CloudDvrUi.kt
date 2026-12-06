@@ -667,7 +667,7 @@ private fun CloudSettingsForm(
         )
 
         SwitchRow(
-            label = "Stream econômico (/onvif2): menor qualidade, mais horas guardadas",
+            label = "Stream econômico (imagem SD): menor qualidade, mais horas guardadas",
             checked = subStream,
             onChange = { subStream = it }
         )

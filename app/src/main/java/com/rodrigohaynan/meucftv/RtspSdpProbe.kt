@@ -33,6 +33,38 @@ object RtspSdpProbe {
         val audio: AudioConfig?
     )
 
+    /**
+     * Pergunta à câmera se o caminho existe (DESCRIBE, com senha se pedir).
+     * Devolve o código RTSP: 200 = abre; 401 = senha errada; 404 = caminho errado.
+     */
+    fun describeCode(config: CameraConfig, timeoutMs: Int = 4_000): Int {
+        val uri = buildRtspUri(config)
+        val socket = Socket().apply {
+            connect(InetSocketAddress(config.host, config.rtspPort), timeoutMs)
+            soTimeout = timeoutMs
+            tcpNoDelay = true
+        }
+        val input = BufferedInputStream(socket.getInputStream())
+        val output = BufferedOutputStream(socket.getOutputStream())
+        try {
+            val accept = listOf("Accept" to "application/sdp")
+            var response = request(input, output, "DESCRIBE", uri, 1, null, accept)
+            if (response.code == 401) {
+                val auth = RtspAuth.fromHeader(
+                    response.headers["www-authenticate"],
+                    config.rtspUser,
+                    config.password
+                ) ?: return 401
+                response = request(input, output, "DESCRIBE", uri, 2, auth, accept)
+            }
+            // Algumas câmeras respondem 200 com corpo vazio para caminho inexistente.
+            if (response.code in 200..299 && !response.body.contains("m=video", ignoreCase = true)) return 404
+            return response.code
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+
     fun probe(config: CameraConfig): VideoConfig {
         val uri = buildRtspUri(config)
         val socket = Socket().apply {

@@ -11,6 +11,15 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+
+## v0.17.0 — várias marcas de câmera num app só
+
+- Adicionar câmera agora é: escolher o app da câmera (Yoosee, iCSee/XMEye, Hikvision/HiLook/EZVIZ, Intelbras/Dahua/Imou, TP-Link Tapo ou Outra ONVIF), nome e senha. O MeuCFTV descobre sozinho o endereço do vídeo: primeiro pergunta à câmera pelo ONVIF (GetStreamUri), depois testa os caminhos conhecidos de cada marca.
+- "Procurar na rede" já sugere a marca pela porta ONVIF encontrada (5000 Yoosee, 8899 iCSee, 2020 Tapo...).
+- Imagem leve (SD) por câmera: mosaico, botão SD e "Stream econômico" do DVR funcionam com qualquer marca, não só Yoosee.
+- Câmeras sem senha (padrão de fábrica de algumas iCSee) podem ser cadastradas.
+- Tudo por padrões abertos (RTSP/ONVIF) na rede local; nenhum código ou nuvem dos fabricantes é usado.
+
 ## v0.16.1 — câmera do Hub volta sozinha depois de reiniciar
 
 - Com a permissão "Sobrepor a outros apps", depois de reiniciar (ou de o vigia religar o Hub) o app se abre sozinho por alguns segundos, mesmo sobre a tela de bloqueio, para religar a câmera do celular, e fecha em seguida. Sem a permissão, continua o aviso "toque para religar".
