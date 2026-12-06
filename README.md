@@ -12,6 +12,12 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+
+## v0.17.1 — marca também na edição manual
+
+- A tela "Editar câmera" ganhou a escolha do app/marca: trocar para iCSee, Tapo etc. preenche portas, usuário e caminhos, e libera senha vazia para quem não é Yoosee.
+- Câmeras salvas antes com ONVIF 8899 passam a ser tratadas como iCSee.
+
 ## v0.17.0 — várias marcas de câmera num app só
 
 - Adicionar câmera agora é: escolher o app da câmera (Yoosee, iCSee/XMEye, Hikvision/HiLook/EZVIZ, Intelbras/Dahua/Imou, TP-Link Tapo ou Outra ONVIF), nome e senha. O MeuCFTV descobre sozinho o endereço do vídeo: primeiro pergunta à câmera pelo ONVIF (GetStreamUri), depois testa os caminhos conhecidos de cada marca.

@@ -32,6 +32,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -1225,6 +1227,33 @@ internal fun CameraSettings(
                 style = MaterialTheme.typography.titleMedium
             )
 
+            if (draft.rtspPath != PhoneLiveServer.PATH) {
+                Text("App / marca da câmera", style = MaterialTheme.typography.bodySmall)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CameraBrand.entries.forEach { option ->
+                        FilterChip(
+                            selected = draft.brand == option.id,
+                            onClick = {
+                                // Troca a marca: preenche portas, usuário e caminhos padrão dela.
+                                draft = draft.copy(
+                                    brand = option.id,
+                                    onvifPort = option.onvifPort,
+                                    rtspUser = option.user,
+                                    onvifUser = if (option == CameraBrand.YOOSEE) "administrator" else option.user,
+                                    rtspPath = option.fill(option.mainPaths.first(), option.user, draft.password),
+                                    subPath = option.fill(option.subPaths.first(), option.user, draft.password)
+                                )
+                            },
+                            label = { Text(option.label) }
+                        )
+                    }
+                }
+                Text(CameraBrand.byId(draft.brand).passwordHint, style = MaterialTheme.typography.bodySmall)
+            }
+
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { draft = draft.copy(name = it) },
@@ -1296,7 +1325,22 @@ internal fun CameraSettings(
 
             OutlinedTextField(
                 value = draft.password,
-                onValueChange = { draft = draft.copy(password = it) },
+                onValueChange = { newPassword ->
+                    // Câmeras iCSee levam a senha dentro do caminho: atualiza junto.
+                    val old = draft.password
+                    fun swap(path: String): String =
+                        if (draft.brand == CameraBrand.ICSEE.id) {
+                            path.replace("password=$old&", "password=$newPassword&")
+                                .replace("password=${old}_", "password=${newPassword}_")
+                        } else {
+                            path
+                        }
+                    draft = draft.copy(
+                        password = newPassword,
+                        rtspPath = swap(draft.rtspPath),
+                        subPath = swap(draft.subPath)
+                    )
+                },
                 label = { Text(if (draft.brand == "yoosee") "Senha NVR" else "Senha") },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()

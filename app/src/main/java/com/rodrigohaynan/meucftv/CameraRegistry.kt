@@ -116,7 +116,14 @@ class CameraRegistry(private val context: Context) {
                         talkbackCodec = runCatching {
                             TalkbackCodec.valueOf(json.optString("talkbackCodec"))
                         }.getOrDefault(TalkbackCodec.PCM16),
-                        brand = json.optString("brand", "yoosee").ifBlank { "yoosee" },
+                        brand = json.optString("brand").ifBlank {
+                            // Câmeras salvas antes da v0.17: palpite pela porta ONVIF.
+                            when (json.optInt("onvifPort", 5000)) {
+                                8899 -> "icsee"
+                                2020 -> "tapo"
+                                else -> "yoosee"
+                            }
+                        },
                         subPath = json.optString("subPath", "")
                     )
                 )
