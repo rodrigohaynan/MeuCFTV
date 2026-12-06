@@ -336,10 +336,22 @@ object AccountSync {
             }
 
             val fromAccount = SupabaseApi.listCameras(token)
+            val localById = local.associateBy { it.id }
             val accountCameras = (0 until fromAccount.length()).map { index ->
                 val row = fromAccount.getJSONObject(index)
-                val data = row.getJSONObject("data").put("id", row.getString("id"))
-                CameraRegistry.fromJson(data, CameraCrypto.decrypt(key, row.optString("password_enc")))
+                val id = row.getString("id")
+                val data = row.getJSONObject("data").put("id", id)
+                val stored = row.optString("password_enc")
+                var password = CameraCrypto.decrypt(key, stored)
+                if (password.isEmpty() && stored.isNotEmpty()) {
+                    // Senha da conta foi trocada: a senha antiga desta câmera não abre mais.
+                    // Usa a que este celular conhece e regrava com a chave nova.
+                    password = localById[id]?.config?.password.orEmpty()
+                    if (password.isNotEmpty()) {
+                        SupabaseApi.upsertCamera(token, id, data, CameraCrypto.encrypt(key, password))
+                    }
+                }
+                CameraRegistry.fromJson(data, password)
             }
             // Mantém as câmeras de celular deste aparelho; o resto vem da conta.
             val merged = local.filter { !syncable(it) } + accountCameras
