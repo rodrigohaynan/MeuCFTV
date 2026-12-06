@@ -27,12 +27,14 @@ class HubBootReceiver :
         val configured =
             SecureCameraStore(context)
                 .load()
-                .isConfigured
+                .isConfigured ||
+                PhoneCameraStore(context).load().enabled
 
         if (
             enabled &&
             configured
         ) {
+            HubWatchdog.schedule(context)
             runCatching {
                 context
                     .startForegroundService(
@@ -42,6 +44,10 @@ class HubBootReceiver :
                         ).setAction(
                             HubService
                                 .ACTION_START
+                        ).putExtra(
+                            HubService.EXTRA_REASON,
+                            if (intent.action == Intent.ACTION_BOOT_COMPLETED) "ao reiniciar o celular"
+                            else "depois de atualizar o app"
                         )
                     )
             }

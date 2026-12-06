@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        clearHubAlert(this)
         // O Android só deixa ligar a câmera do celular com o app aberto:
         // toda vez que o app volta para a tela, garante que ela está ligada.
         if (HubPreferences(this).isEnabled()) {
@@ -230,6 +231,11 @@ private fun MeuCftvApp() {
             hubEnabled = true
             hubAddresses =
                 HubNetworkInfo.addresses()
+
+            // Sem isso o Android pode fechar o Hub com a tela apagada.
+            if (!HubWatchdog.isBatteryExempt(context)) {
+                runCatching { context.startActivity(HubWatchdog.batteryExemptionIntent(context)) }
+            }
 
             status =
                 "MeuCFTV Hub iniciado • RTSP 8554 • ONVIF 8500"
@@ -985,6 +991,10 @@ private fun HubCard(
                     MaterialTheme.typography
                         .bodySmall
             )
+
+            if (enabled) {
+                HubKeepAliveSection()
+            }
         }
     }
 }

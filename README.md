@@ -9,6 +9,15 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+
+## v0.16.0 — Hub sempre ligado
+
+- Vigia automático: a cada 10 minutos um alarme confere se o Hub está rodando e o religa se o Android o fechou (também ao arrastar o app dos recentes).
+- Ao iniciar o Hub, o app pede para ficar sem restrição de bateria (necessário para não ser fechado com a tela apagada e para o vigia poder religá-lo).
+- Cartão do Hub ganhou "Manter o Hub sempre ligado": situação da bateria, atalho para o Início automático (Xiaomi/Redmi/POCO) e a última queda registrada.
+- Quando o Hub é religado sem o app aberto, chega um aviso para tocar e religar a câmera do celular.
+- O Hub também volta sozinho ao reiniciar o celular mesmo sem câmera Yoosee cadastrada.
+
 ## v0.15.3 — acesso remoto explica quando não conecta
 
 - O Hub grava um sinal de vida na nuvem a cada minuto. Fora de casa, o app avisa se o Hub está sem sinal (e desde quando) ou se os dois celulares estão em nuvens diferentes, em vez de ficar "Chamando o celular Hub...".

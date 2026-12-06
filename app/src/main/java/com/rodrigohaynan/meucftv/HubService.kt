@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -144,6 +145,13 @@ class HubService : Service() {
                 true
             )
         ) {
+            val reason = when {
+                intent == null -> "pelo próprio Android"
+                intent.getStringExtra(EXTRA_REASON) != null -> intent.getStringExtra(EXTRA_REASON).orEmpty()
+                intent.getBooleanExtra(EXTRA_FROM_UI, false) -> "ao abrir o app"
+                else -> "automaticamente"
+            }
+            HubHealth.markStarted(this, reason)
             startHub()
         }
 
@@ -169,8 +177,29 @@ class HubService : Service() {
         intent: Intent?
     ): IBinder? = null
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Alguns fabricantes encerram o serviço ao arrastar o app dos recentes.
+        if (!intentionalStop && HubPreferences(this).isEnabled()) {
+            HubWatchdog.schedule(this, 5_000L)
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private val heartbeat = android.os.Handler(android.os.Looper.getMainLooper())
+
     private fun startHub() {
         acquireLocks()
+        aliveFlag = true
+
+        // Vigia: religa o Hub se o Android fechar o app.
+        HubWatchdog.schedule(this)
+        heartbeat.removeCallbacksAndMessages(null)
+        heartbeat.post(object : Runnable {
+            override fun run() {
+                HubHealth.ping(this@HubService)
+                heartbeat.postDelayed(this, 60_000L)
+            }
+        })
 
         PhoneLiveServer.statusProvider = { hubStatusText() }
 
@@ -313,6 +342,10 @@ class HubService : Service() {
                 label,
                 "abra o MeuCFTV neste celular para ligar a câmera"
             )
+            notifyNeedsOpen(
+                this,
+                "O Hub foi religado, mas a câmera deste celular só volta com o app aberto. Toque aqui."
+            )
             return
         }
 
@@ -378,9 +411,13 @@ class HubService : Service() {
         } else {
             ""
         }
+        val keepAlive = if (HubWatchdog.isBatteryExempt(this)) "" else
+            "Bateria: app COM restrição (o Android pode fechar o Hub)"
         return (
             listOf(
                 "Versão do app: $version",
+                keepAlive,
+                HubHealth.lastGap(this).orEmpty(),
                 "Acesso remoto: ${RemoteAccessHost.status}",
                 head,
                 "Marcadas para gravar: " + recording.ifBlank { "nenhuma câmera IP" },
@@ -419,6 +456,12 @@ class HubService : Service() {
 
     private fun stopHub() {
         running.set(false)
+        aliveFlag = false
+        heartbeat.removeCallbacksAndMessages(null)
+        if (intentionalStop) {
+            HubWatchdog.cancel(this)
+            HubHealth.markStopped(this)
+        }
 
         RemoteAccessHost.stop()
 
@@ -862,6 +905,51 @@ class HubService : Service() {
 
         const val EXTRA_FROM_UI =
             "from_ui"
+
+        const val EXTRA_REASON =
+            "reason"
+
+        const val ALERT_NOTIFICATION_ID =
+            4041
+
+        private const val ALERT_CHANNEL_ID =
+            "meucftv_hub_alerta"
+
+        @Volatile
+        private var aliveFlag = false
+
+        fun isRunning(): Boolean = aliveFlag
+
+        /** Aviso que chama a atenção: o Hub precisa que alguém abra o app. */
+        fun notifyNeedsOpen(context: Context, text: String) {
+            runCatching {
+                val manager = context.getSystemService(NotificationManager::class.java)
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        ALERT_CHANNEL_ID,
+                        "Avisos do Hub",
+                        NotificationManager.IMPORTANCE_HIGH
+                    )
+                )
+                val open = PendingIntent.getActivity(
+                    context,
+                    3,
+                    Intent(context, MainActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                manager.notify(
+                    ALERT_NOTIFICATION_ID,
+                    Notification.Builder(context, ALERT_CHANNEL_ID)
+                        .setSmallIcon(android.R.drawable.stat_notify_error)
+                        .setContentTitle("MeuCFTV Hub")
+                        .setContentText(text)
+                        .setStyle(Notification.BigTextStyle().bigText(text))
+                        .setContentIntent(open)
+                        .setAutoCancel(true)
+                        .build()
+                )
+            }
+        }
 
         const val RTSP_PROXY_PORT =
             8554
