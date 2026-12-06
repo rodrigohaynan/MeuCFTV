@@ -27,8 +27,11 @@ import org.json.JSONObject
  */
 object SupabaseConfig {
     /** Preenchidos quando o projeto do Supabase é criado (chave pública por natureza). */
-    const val URL = ""
-    const val KEY = ""
+    const val URL = "https://hyfkeevomrgvwzvogdhh.supabase.co"
+    const val KEY = "sb_publishable_7FgppA47EBeLDfWQRe7xIA_JNoYxTjb"
+
+    /** Página aberta pelo link do e-mail (confirmar conta / nova senha). */
+    const val REDIRECT = "https://rodrigohaynan.github.io/MeuCFTV/conta-confirmada.html"
 
     val isReady: Boolean get() = URL.isNotBlank() && KEY.isNotBlank()
 }
@@ -97,7 +100,7 @@ object SupabaseApi {
             connectTimeout = 10_000
             readTimeout = 15_000
             setRequestProperty("apikey", SupabaseConfig.KEY)
-            setRequestProperty("Authorization", "Bearer ${token ?: SupabaseConfig.KEY}")
+            if (token != null) setRequestProperty("Authorization", "Bearer $token")
             setRequestProperty("Content-Type", "application/json")
             extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
             if (body != null) {
@@ -144,7 +147,7 @@ object SupabaseApi {
     /** Cria a conta. Devolve a sessão, ou null se precisar confirmar o e-mail antes. */
     fun signUp(email: String, password: String): AccountSession? {
         val text = call(
-            "POST", "/auth/v1/signup",
+            "POST", "/auth/v1/signup?redirect_to=" + URLEncoder.encode(SupabaseConfig.REDIRECT, "UTF-8"),
             JSONObject().put("email", email).put("password", password).toString()
         )
         val json = JSONObject(text)
@@ -174,7 +177,10 @@ object SupabaseApi {
         )
 
     fun recover(email: String) {
-        call("POST", "/auth/v1/recover", JSONObject().put("email", email).toString())
+        call(
+            "POST",
+            "/auth/v1/recover?redirect_to=" + URLEncoder.encode(SupabaseConfig.REDIRECT, "UTF-8"),
+            JSONObject().put("email", email).toString())
     }
 
     fun signOut(token: String) {
@@ -191,7 +197,7 @@ object SupabaseApi {
             "POST", "/rest/v1/profiles",
             JSONObject().put("crypto_salt", salt).toString(),
             token,
-            mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
+            mapOf("Prefer" to "return=minimal")
         )
     }
 
@@ -315,8 +321,12 @@ object AccountSync {
      * Junta: envia as câmeras locais que a conta não tem (no primeiro login) e
      * traz as da conta. Chamar fora da thread principal.
      */
-    fun syncNow(context: Context, uploadLocalFirst: Boolean = false): Boolean {
+    @Volatile private var lastSyncAt = 0L
+
+    fun syncNow(context: Context, uploadLocalFirst: Boolean = false, force: Boolean = true): Boolean {
         if (!SupabaseConfig.isReady) return false
+        if (!force && System.currentTimeMillis() - lastSyncAt < 60_000L) return false
+        lastSyncAt = System.currentTimeMillis()
         val token = token(context) ?: return false
         val key = AccountStore(context).dataKey() ?: return false
         val registry = CameraRegistry(context)

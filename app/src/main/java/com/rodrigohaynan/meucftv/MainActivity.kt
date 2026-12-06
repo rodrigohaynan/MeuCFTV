@@ -324,7 +324,7 @@ private fun MeuCftvApp() {
     LaunchedEffect(tab) {
         val synced = withContext(Dispatchers.IO) {
             runCatching {
-                val ok = AccountSync.syncNow(context)
+                val ok = AccountSync.syncNow(context, force = false)
                 AccountSync.learnPublicIps(context)
                 ok
             }.getOrDefault(false)
