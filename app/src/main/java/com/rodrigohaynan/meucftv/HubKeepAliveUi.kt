@@ -26,12 +26,14 @@ fun HubKeepAliveSection() {
     val context = LocalContext.current
     var exempt by remember { mutableStateOf(HubWatchdog.isBatteryExempt(context)) }
     var gap by remember { mutableStateOf(HubHealth.lastGap(context)) }
+    var overlay by remember { mutableStateOf(AutoResumeActivity.canAutoResume(context)) }
 
     // Atualiza ao voltar da tela de configurações do Android.
     LaunchedEffect(Unit) {
         while (true) {
             exempt = HubWatchdog.isBatteryExempt(context)
             gap = HubHealth.lastGap(context)
+            overlay = AutoResumeActivity.canAutoResume(context)
             delay(2_000)
         }
     }
@@ -78,6 +80,31 @@ fun HubKeepAliveSection() {
                 if (!opened) return@OutlinedButton
             }
         ) { Text(if (HubWatchdog.isXiaomi()) "Abrir Início automático" else "Abrir ajustes do app") }
+
+        Text(
+            if (overlay) "✓ Sobrepor liberado: depois de reiniciar, o app se abre sozinho por alguns segundos para religar a câmera."
+            else "✗ Depois de reiniciar, a câmera deste celular só volta se alguém abrir o app.",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (overlay) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+        )
+        if (!overlay) {
+            Button(
+                onClick = { runCatching { context.startActivity(AutoResumeActivity.overlayPermissionIntent(context)) } }
+            ) { Text("Permitir sobrepor a outros apps") }
+            if (HubWatchdog.isXiaomi()) {
+                Text(
+                    "Xiaomi: em Outras permissões do MeuCFTV, ligue também \"Exibir janelas pop-up " +
+                        "em segundo plano\" e \"Exibir na tela de bloqueio\".",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        Text(
+            "Depois de reiniciar, o Android só deixa o app funcionar após o primeiro desbloqueio. " +
+                "Para o Hub voltar sem ninguém mexer, deixe o bloqueio de tela deste celular em " +
+                "\"Nenhum\" ou \"Deslizar\" (sem senha).",
+            style = MaterialTheme.typography.bodySmall
+        )
 
         gap?.let {
             Text(

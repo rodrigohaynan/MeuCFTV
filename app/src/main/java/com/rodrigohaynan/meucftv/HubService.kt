@@ -187,6 +187,8 @@ class HubService : Service() {
 
     private val heartbeat = android.os.Handler(android.os.Looper.getMainLooper())
 
+    private var autoResumeTried = false
+
     private fun startHub() {
         acquireLocks()
         aliveFlag = true
@@ -342,10 +344,15 @@ class HubService : Service() {
                 label,
                 "abra o MeuCFTV neste celular para ligar a câmera"
             )
-            notifyNeedsOpen(
-                this,
-                "O Hub foi religado, mas a câmera deste celular só volta com o app aberto. Toque aqui."
-            )
+            // Com "Sobrepor a outros apps" liberado, o app se abre sozinho por
+            // alguns segundos para religar a câmera; senão, avisa para tocar.
+            if (autoResumeTried || !AutoResumeActivity.launch(this)) {
+                notifyNeedsOpen(
+                    this,
+                    "O Hub foi religado, mas a câmera deste celular só volta com o app aberto. Toque aqui."
+                )
+            }
+            autoResumeTried = true
             return
         }
 

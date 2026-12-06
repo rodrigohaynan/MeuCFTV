@@ -10,6 +10,13 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+
+## v0.16.1 — câmera do Hub volta sozinha depois de reiniciar
+
+- Com a permissão "Sobrepor a outros apps", depois de reiniciar (ou de o vigia religar o Hub) o app se abre sozinho por alguns segundos, mesmo sobre a tela de bloqueio, para religar a câmera do celular, e fecha em seguida. Sem a permissão, continua o aviso "toque para religar".
+- Cartão "Manter o Hub sempre ligado" mostra essa permissão e explica que, com senha na tela de bloqueio, o Android só deixa o app rodar depois do primeiro desbloqueio.
+- Mensagem clara quando o Hub responde fora de casa, mas a câmera do celular Hub está parada.
+
 ## v0.16.0 — Hub sempre ligado
 
 - Vigia automático: a cada 10 minutos um alarme confere se o Hub está rodando e o religa se o Android o fechou (também ao arrastar o app dos recentes).

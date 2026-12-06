@@ -231,6 +231,9 @@ fun friendlyRtspError(message: String?, config: CameraConfig): String {
                 "Confira em Configurações > Câmera deste celular."
         text.contains("401") || text.contains("nauthorized", ignoreCase = true) ->
             "Usuário ou senha incorretos."
+        viaTunnel && config.rtspPath == PhoneLiveServer.PATH ->
+            "O Hub responde pela internet, mas a câmera do celular Hub está parada. " +
+                "Abra o MeuCFTV nele (ou libere \"Sobrepor a outros apps\" para voltar sozinha)."
         viaTunnel ->
             "Sem resposta pelo acesso remoto. " + RemoteAccess.status
         RemoteAccess.lastFailure != null && Rtc.isPrivate(config.host.trim()) ->
