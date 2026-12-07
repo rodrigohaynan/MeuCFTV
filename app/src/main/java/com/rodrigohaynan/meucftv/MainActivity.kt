@@ -740,7 +740,9 @@ private fun MeuCftvApp() {
                                 .height(150.dp)
                         )
 
-                        AccountCard(onCamerasChanged = { refreshCameras() })
+                        if (SupabaseConfig.isReady) {
+                            AccountCard(onCamerasChanged = { refreshCameras() })
+                        }
 
                         CamerasManagerCard(
                             cameras = cameras,
@@ -1366,14 +1368,13 @@ internal fun CameraSettings(
                     "Opcional. Use quando não houver um celular Hub na rede desta câmera. No roteador " +
                         "da casa dela, redirecione uma porta externa para ${draft.host.ifBlank { "o IP da câmera" }}:" +
                         "${draft.rtspPort} (vídeo) e outra para a porta ${draft.onvifPort} (PTZ). " +
-                        "O IP de internet é aprendido sozinho quando um celular logado na conta está no Wi‑Fi " +
-                        "dela; se o roteador tiver DDNS, coloque o nome abaixo.",
+                        "Depois, informe o DDNS do roteador (ou o IP de internet fixo da casa).",
                     style = MaterialTheme.typography.bodySmall
                 )
                 OutlinedTextField(
                     value = draft.publicHost,
                     onValueChange = { draft = draft.copy(publicHost = it.trim()) },
-                    label = { Text("DDNS do roteador (opcional)") },
+                    label = { Text("DDNS ou IP de internet") },
                     placeholder = { Text("casa.ddns.net") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1394,7 +1395,7 @@ internal fun CameraSettings(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                if (draft.publicRtspPort > 0) {
+                if (draft.publicRtspPort > 0 && SupabaseConfig.isReady) {
                     Text(
                         if (draft.publicIp.isNotBlank()) {
                             "IP de internet aprendido: ${draft.publicIp} (em ${HubHealth.clock(draft.publicIpAt)})"

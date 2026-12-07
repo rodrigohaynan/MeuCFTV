@@ -554,6 +554,25 @@ object RemoteAccess {
  * as conexões pedidas pelos túneis.
  */
 object RemoteAccessHost {
+    /**
+     * Abre a conexão pedida por um celular de fora. A câmera do próprio Hub é sempre
+     * alcançada por 127.0.0.1: o celular de fora pode ter um IP antigo do Hub (o roteador
+     * troca o IP depois de reiniciar ou de uma queda de energia).
+     */
+    private fun connectTarget(host: String, port: Int): Socket {
+        val own = runCatching { HubNetworkInfo.addresses().map { it.address }.toSet() }.getOrDefault(emptySet())
+        val livePort = port == PhoneLiveServer.PORT && PhoneLiveServer.isRunning
+        if (livePort && (host in own || host == "127.0.0.1")) {
+            return Socket().apply { connect(InetSocketAddress("127.0.0.1", port), 3_000) }
+        }
+        return try {
+            Socket().apply { connect(InetSocketAddress(host, port), 4_000) }
+        } catch (error: IOException) {
+            if (!livePort) throw error
+            Socket().apply { connect(InetSocketAddress("127.0.0.1", port), 3_000) }
+        }
+    }
+
     @Volatile var status: String = "Desligado"
         private set
 
@@ -679,9 +698,7 @@ object RemoteAccessHost {
                     return
                 }
                 Thread({
-                    pipe.pump {
-                        Socket().apply { connect(InetSocketAddress(host, port), 5_000) }
-                    }
+                    pipe.pump { connectTarget(host, port) }
                 }, "MeuCFTV-TunelHub").apply {
                     isDaemon = true
                     start()

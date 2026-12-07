@@ -13,6 +13,12 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+## Novidades da v0.18.1
+
+- **Câmera do celular Hub fora de casa:** o Hub sempre encontra a própria câmera, mesmo quando o celular de fora tem um IP antigo dele (o roteador troca o IP depois de reiniciar ou de queda de energia).
+- Mensagem de erro do acesso remoto mais precisa, com o detalhe técnico.
+- Login por e-mail desligado por enquanto.
+
 ## Novidades da v0.18.0
 
 - **Conta MeuCFTV (login por e-mail):** crie a conta em Configurações › Conta MeuCFTV. As câmeras ficam salvas na conta e aparecem em qualquer celular logado. As senhas das câmeras vão criptografadas com a senha da conta (o servidor não consegue lê-las).

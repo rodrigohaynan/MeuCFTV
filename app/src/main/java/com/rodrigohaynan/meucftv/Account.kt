@@ -33,7 +33,10 @@ object SupabaseConfig {
     /** Página aberta pelo link do e-mail (confirmar conta / nova senha). */
     const val REDIRECT = "https://rodrigohaynan.github.io/MeuCFTV/conta-confirmada.html"
 
-    val isReady: Boolean get() = URL.isNotBlank() && KEY.isNotBlank()
+    /** Login desligado por enquanto (pedido do usuário); o código fica pronto para religar. */
+    const val ENABLED = false
+
+    val isReady: Boolean get() = ENABLED && URL.isNotBlank() && KEY.isNotBlank()
 }
 
 data class AccountSession(
