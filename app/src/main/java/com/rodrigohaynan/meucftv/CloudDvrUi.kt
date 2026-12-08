@@ -5,7 +5,17 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.widget.VideoView
+import androidx.annotation.OptIn
+import androidx.compose.material3.FilterChip
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.PlayerView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -747,7 +757,34 @@ internal fun SwitchRow(
 }
 
 private class VideoHolder {
-    var view: VideoView? = null
+    var player: ExoPlayer? = null
+}
+
+/** Velocidades do player das gravações. */
+private val PLAYBACK_SPEEDS = listOf(0.5f, 1f, 2f, 4f, 8f, 16f)
+
+private fun speedLabel(speed: Float): String =
+    if (speed < 1f) "0,5x" else "${speed.toInt()}x"
+
+@OptIn(UnstableApi::class)
+private fun ExoPlayer.playSource(context: android.content.Context, playback: PlaybackSource, speed: Float) {
+    val http = DefaultHttpDataSource.Factory()
+        .setDefaultRequestProperties(playback.headers)
+        .setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(15_000)
+        .setReadTimeoutMs(30_000)
+    val source = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context, http))
+        .createMediaSource(MediaItem.fromUri(playback.url))
+    setMediaSource(source)
+    prepare()
+    applySpeed(speed)
+    playWhenReady = true
+}
+
+private fun ExoPlayer.applySpeed(speed: Float) {
+    setPlaybackSpeed(speed)
+    // Acima de 2x o som vira ruído: fica mudo.
+    volume = if (speed > 2f) 0f else 1f
 }
 
 /** Aba Gravações. */
@@ -785,6 +822,7 @@ fun RecordingsScreen(
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 private fun CloudRecordingsCard(
     cloud: CloudConfig,
@@ -793,7 +831,7 @@ private fun CloudRecordingsCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember { LocalAwareClipStore(context, ClipStores.create(context, cloud)) }
-    val holder = remember { VideoHolder() }
+    val holder = remember { VideoHolder().also { it.player = ExoPlayer.Builder(context).build() } }
 
     var cameras by remember { mutableStateOf<List<String>>(emptyList()) }
     var camera by remember { mutableStateOf<String?>(null) }
@@ -806,6 +844,7 @@ private fun CloudRecordingsCard(
     var busy by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf("") }
     var refreshTick by remember { mutableStateOf(0) }
+    var speed by remember { mutableStateOf(1f) }
 
     fun visibleClips(): List<ClipRef> =
         if (motionOnly) clips.filter { DvrKeys.isMotion(it.stamp) } else clips
@@ -826,8 +865,7 @@ private fun CloudRecordingsCard(
                         (if (DvrKeys.isOutage(clip.stamp)) " • ⚡ falta de energia" else "") +
                         (if (LocalAwareClipStore.isLocal(clip)) " • guardado neste celular, ainda não enviado" else "") +
                         (if (live) " • quase ao vivo" else "")
-                    holder.view?.setVideoURI(Uri.parse(playback.url), playback.headers)
-                    holder.view?.start()
+                    holder.player?.playSource(context, playback, speed)
                 }
                 .onFailure {
                     info = "Não foi possível abrir o clipe: ${it.message ?: "erro"}"
@@ -960,8 +998,21 @@ private fun CloudRecordingsCard(
     }
 
     DisposableEffect(Unit) {
+        val player = holder.player ?: ExoPlayer.Builder(context).build().also { holder.player = it }
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) onClipFinished()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val cause = error.cause?.let { c -> c.message?.takeIf { it.isNotBlank() } ?: c.javaClass.simpleName }
+                info = "Erro ao reproduzir o clipe (${error.errorCodeName}" + (cause?.let { ": $it" } ?: "") + ")"
+                if (live) followLive(playing)
+            }
+        })
         onDispose {
-            runCatching { holder.view?.stopPlayback() }
+            holder.player = null
+            runCatching { player.release() }
         }
     }
 
@@ -1002,14 +1053,10 @@ private fun CloudRecordingsCard(
             ) {
                 AndroidView(
                     factory = { ctx ->
-                        VideoView(ctx).apply {
-                            setOnCompletionListener { onClipFinished() }
-                            setOnErrorListener { _, what, extra ->
-                                info = "Erro ao reproduzir o clipe ($what/$extra)"
-                                if (live) followLive(playing)
-                                true
-                            }
-                            holder.view = this
+                        PlayerView(ctx).apply {
+                            player = holder.player
+                            useController = true
+                            controllerShowTimeoutMs = 2_500
                         }
                     },
                     modifier = Modifier.fillMaxSize()
@@ -1057,6 +1104,24 @@ private fun CloudRecordingsCard(
         }
 
         if (playing != null) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Velocidade", style = MaterialTheme.typography.bodySmall)
+                PLAYBACK_SPEEDS.forEach { option ->
+                    FilterChip(
+                        selected = speed == option,
+                        onClick = {
+                            speed = option
+                            holder.player?.applySpeed(option)
+                        },
+                        label = { Text(speedLabel(option)) }
+                    )
+                }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     enabled = !busy,

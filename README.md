@@ -13,6 +13,11 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+## Novidades da v0.19.5
+
+- Player novo nas Gravações (Media3/ExoPlayer): toca os clipes guardados no celular e os da nuvem, com barra de tempo e pausa.
+- Velocidade de reprodução: 0,5x, 1x, 2x, 4x, 8x e 16x (acima de 2x fica sem som). A velocidade continua nos próximos clipes.
+
 ## Novidades da v0.19.4
 
 - Falta de energia: todos os clipes são guardados (em 480p), não só os com movimento — descartar não economizava bateria e um movimento não detectado faria perder imagem.

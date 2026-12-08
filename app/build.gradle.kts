@@ -11,8 +11,8 @@ android {
         applicationId = "com.rodrigohaynan.meucftv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 50
-        versionName = "0.19.4"
+        versionCode = 51
+        versionName = "0.19.5"
 
         // Só celulares ARM (todos os atuais): deixa o APK menor com o WebRTC.
         ndk {
@@ -64,6 +64,9 @@ android {
 dependencies {
     // Acesso remoto (conexão direta entre os celulares, como chamada de vídeo).
     implementation("io.getstream:stream-webrtc-android:1.3.8")
+    // Player das gravações (velocidade 0,5x a 16x, arquivos do celular e da nuvem).
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.media3:media3-ui:1.8.0")
 
     val composeBom = platform("androidx.compose:compose-bom:2026.02.01")
 
