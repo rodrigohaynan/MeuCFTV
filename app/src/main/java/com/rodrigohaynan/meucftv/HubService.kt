@@ -337,7 +337,8 @@ class HubService : Service() {
                     cloud.quotaBytes,
                     outbox,
                     hubInfo = { currentHubInfo() },
-                    canUpload = { PowerOutage.uploadAllowed(this) }
+                    canUpload = { PowerOutage.uploadAllowed(this) },
+                    onlyMotion = { PowerOutage.onlyMotionUploads() }
                 ) {
                     DvrStatus.uploader = it
                 }.also {

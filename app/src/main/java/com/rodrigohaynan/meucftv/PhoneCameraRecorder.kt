@@ -150,7 +150,9 @@ class PhoneCameraRecorder(
                     motionSensitivity = if (saving) cloud.motionSensitivity.coerceAtLeast(2) else cloud.motionSensitivity,
                     orientationHint = settings.rotation,
                     outage = PowerOutage.active,
-                    motionOnly = saving,
+                    // Guarda todos os clipes: descartar não poupa bateria (a câmera grava igual)
+                    // e um movimento não detectado faria perder imagem importante.
+                    motionOnly = false,
                     onStatus = { onStatus(it.removePrefix("DVR: ")) }
                 )
             } else {
@@ -288,8 +290,8 @@ class PhoneCameraRecorder(
                             }
                             captureSession.setRepeatingRequest(builder.build(), null, handler)
                             onStatus(
-                                if (light) "⚡ falta de energia: gravando leve (480p, só movimento)"
-                                else if (saving) "⚡ falta de energia: gravando (só movimento)"
+                                if (light) "⚡ falta de energia: gravando leve (480p, 10 quadros/s)"
+                                else if (saving) "⚡ falta de energia: gravando"
                                 else if (recordClips) "gravando e transmitindo ao vivo"
                                 else "transmitindo ao vivo (sem gravar: nuvem não configurada)"
                             )

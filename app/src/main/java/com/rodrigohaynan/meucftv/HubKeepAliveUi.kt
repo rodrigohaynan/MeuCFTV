@@ -154,7 +154,7 @@ fun PowerOutageSection() {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Economizar bateria", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "480p, só clipes com movimento, acesso remoto pausado. Com " +
+                    "Grava em 480p e 10 quadros/s e pausa o acesso remoto. Com " +
                         "${PowerOutage.LOW_BATTERY_PCT}% de bateria a gravação pausa para o celular não desligar.",
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -174,8 +174,8 @@ fun PowerOutageSection() {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Enviar pelo 4G (se tiver chip)", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "Os clipes sobem na hora pelos dados móveis. Deixe os dados móveis ligados no Android. " +
-                        "Gasta pouco: cerca de 2 a 3 MB por minuto com movimento.",
+                    "Os clipes com movimento sobem na hora pelos dados móveis (cerca de 1,5 MB cada); " +
+                        "os outros ficam no celular e sobem quando o Wi‑Fi voltar. Deixe os dados móveis ligados.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }

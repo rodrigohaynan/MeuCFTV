@@ -21,6 +21,8 @@ class DvrUploader(
     private val hubInfo: () -> String? = { null },
     /** Falta de energia com o envio pelo 4G desligado: a fila espera. */
     private val canUpload: () -> Boolean = { true },
+    /** Pelos dados móveis: envia só os clipes com movimento (economiza o plano). */
+    private val onlyMotion: () -> Boolean = { false },
     private val onStatus: (String) -> Unit
 ) {
     private val running = AtomicBoolean(false)
@@ -59,7 +61,22 @@ class DvrUploader(
                     continue
                 }
 
-                val next = readyFiles().firstOrNull()
+                val ready = readyFiles()
+                if (onlyMotion() && ready.isNotEmpty() &&
+                    ready.none { it.name.removeSuffix(".mp4").endsWith(DvrKeys.MOTION_SUFFIX) }
+                ) {
+                    onStatus(
+                        "Nuvem: pelo 4G sobem só os clipes com movimento • ${ready.size} guardados no " +
+                            "celular, o resto sobe quando o Wi‑Fi voltar"
+                    )
+                    if (!sleep(15_000)) break
+                    continue
+                }
+                val next = if (onlyMotion()) {
+                    ready.firstOrNull { it.name.removeSuffix(".mp4").endsWith(DvrKeys.MOTION_SUFFIX) }
+                } else {
+                    ready.firstOrNull()
+                }
                 if (next == null) {
                     if (uploadsSinceCleanup >= CLEANUP_EVERY) {
                         cleanup()

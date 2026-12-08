@@ -98,6 +98,9 @@ object PowerOutage {
             as HttpURLConnection
     }
 
+    /** Pelo 4G sobem só os clipes com movimento; o resto espera o Wi‑Fi. */
+    fun onlyMotionUploads(): Boolean = active && !wifiInternet
+
     /** Pode enviar clipes agora? (com o 4G desligado, a fila espera a energia voltar) */
     fun uploadAllowed(context: Context): Boolean =
         !active || wifiInternet || (settings(context).use4g && cellNetwork != null && cellValidated)
