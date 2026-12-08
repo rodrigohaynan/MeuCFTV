@@ -52,8 +52,8 @@ class DvrUploader(
 
                 if (!canUpload()) {
                     onStatus(
-                        "Nuvem: falta de energia • ${readyFiles().size} clipes guardados no celular, " +
-                            "sobem quando a internet voltar"
+                        "Nuvem: sem internet na falta de energia • ${readyFiles().size} clipes guardados " +
+                            "no celular, sobem quando a internet voltar"
                     )
                     if (!sleep(15_000)) break
                     continue

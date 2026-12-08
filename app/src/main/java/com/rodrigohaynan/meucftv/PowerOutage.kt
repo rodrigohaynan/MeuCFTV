@@ -55,6 +55,8 @@ object PowerOutage {
     private var clearSince = 0L
     private var cellCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var cellNetwork: Network? = null
+    /** Os dados móveis têm internet de verdade (o Android confirmou). */
+    @Volatile private var cellValidated = false
     private var lastCellTry = 0L
 
     private val tick = object : Runnable {
@@ -92,12 +94,13 @@ object PowerOutage {
      */
     fun openCloud(url: URL): HttpURLConnection {
         val network = cellNetwork
-        return (if (active && network != null) network.openConnection(url) else url.openConnection())
+        return (if (active && network != null && cellValidated) network.openConnection(url) else url.openConnection())
             as HttpURLConnection
     }
 
     /** Pode enviar clipes agora? (com o 4G desligado, a fila espera a energia voltar) */
-    fun uploadAllowed(context: Context): Boolean = !active || settings(context).use4g
+    fun uploadAllowed(context: Context): Boolean =
+        !active || wifiInternet || (settings(context).use4g && cellNetwork != null && cellValidated)
 
     // ---------- Monitor (roda junto com o Hub) ----------
 
@@ -233,12 +236,21 @@ object PowerOutage {
             override fun onAvailable(network: Network) {
                 // Só os envios para a nuvem saem por aqui (ver openCloud).
                 cellNetwork = network
-                cellularStatus = "enviando pelo 4G"
+                cellValidated = false
+                cellularStatus = "conectando aos dados móveis..."
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (network != cellNetwork) return
+                cellValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                cellularStatus = if (cellValidated) "enviando pelo 4G"
+                else "dados móveis sem internet (sem plano ou sem sinal); clipes guardados no celular"
             }
 
             override fun onLost(network: Network) {
                 if (cellNetwork == network) {
                     cellNetwork = null
+                    cellValidated = false
                     cellularStatus = "sinal de dados móveis perdido; tentando de novo"
                 }
             }
@@ -271,6 +283,7 @@ object PowerOutage {
         cellCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
         cellCallback = null
         cellNetwork = null
+        cellValidated = false
         // Versões antigas ligavam o app todo ao 4G: garante que isso foi desfeito.
         runCatching { if (cm.boundNetworkForProcess != null) cm.bindProcessToNetwork(null) }
     }

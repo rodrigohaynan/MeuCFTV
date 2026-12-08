@@ -934,7 +934,12 @@ private fun CloudRecordingsCard(
                 }
             }
             .onFailure {
-                info = "Falha ao listar câmeras: ${it.message ?: it.javaClass.simpleName}"
+                info = if (it is java.net.UnknownHostException || it is java.net.ConnectException) {
+                    "Sem internet agora. " + (if (PowerOutage.active) "Os clipes ficam guardados neste celular e " +
+                        "sobem para a nuvem quando a internet voltar." else "Tente de novo em instantes.")
+                } else {
+                    "Falha ao listar câmeras: ${it.message ?: it.javaClass.simpleName}"
+                }
             }
     }
 

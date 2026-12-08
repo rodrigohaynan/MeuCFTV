@@ -13,6 +13,11 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+## Novidades da v0.19.2
+
+- Falta de energia: o 4G só é usado quando os dados móveis têm internet de verdade. Sem plano/sinal, os clipes ficam guardados no celular (sem gastar bateria tentando enviar) e o status diz isso.
+- Aba Gravações sem internet: mensagem clara em vez do erro técnico.
+
 ## Novidades da v0.19.1
 
 - Correção: ao trocar o modo da câmera do celular (falta de energia), ela podia abrir duas vezes e ficar presa em "erro; tentando de novo".
