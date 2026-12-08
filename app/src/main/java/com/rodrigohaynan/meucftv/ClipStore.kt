@@ -114,3 +114,57 @@ class R2ClipStore(cloud: CloudConfig) : ClipStore {
         private const val HUB_KEY = "${DvrKeys.ROOT}_hub.json"
     }
 }
+
+/**
+ * Gravações: junta os clipes que ainda estão guardados NESTE celular (fila de envio,
+ * por exemplo durante uma falta de energia) com os da nuvem.
+ */
+class LocalAwareClipStore(
+    private val context: android.content.Context,
+    private val inner: ClipStore
+) : ClipStore by inner {
+
+    private fun local(): List<Pair<File, String>> =
+        File(context.filesDir, "dvr_outbox")
+            .listFiles { file -> file.name.endsWith(".mp4") }
+            .orEmpty()
+            .mapNotNull { file -> DvrKeys.keyForLocalName(file.name)?.let { file to it } }
+
+    override fun listCameras(): List<String> {
+        val localCameras = local().map { it.second.removePrefix(DvrKeys.ROOT).substringBefore('/') }
+        val remote = try {
+            inner.listCameras()
+        } catch (error: Exception) {
+            if (localCameras.isEmpty()) throw error
+            emptyList()
+        }
+        return (remote + localCameras).distinct()
+    }
+
+    override fun listClips(camera: String, day: String): List<ClipRef> {
+        val prefix = DvrKeys.dayPrefix(camera, day)
+        val localClips = local()
+            .filter { (_, key) -> key.startsWith(prefix) }
+            .map { (file, key) -> ClipRef(LOCAL_PREFIX + file.absolutePath, camera, DvrKeys.stamp(key), file.length()) }
+        val remote = try {
+            inner.listClips(camera, day)
+        } catch (error: Exception) {
+            if (localClips.isEmpty()) throw error
+            emptyList()
+        }
+        val sent = remote.map { it.stamp }.toSet()
+        return (remote + localClips.filter { it.stamp !in sent }).sortedBy { it.stamp }
+    }
+
+    override fun playback(clip: ClipRef): PlaybackSource =
+        if (isLocal(clip)) {
+            PlaybackSource(android.net.Uri.fromFile(File(clip.id.removePrefix(LOCAL_PREFIX))).toString(), emptyMap())
+        } else {
+            inner.playback(clip)
+        }
+
+    companion object {
+        const val LOCAL_PREFIX = "local:"
+        fun isLocal(clip: ClipRef): Boolean = clip.id.startsWith(LOCAL_PREFIX)
+    }
+}

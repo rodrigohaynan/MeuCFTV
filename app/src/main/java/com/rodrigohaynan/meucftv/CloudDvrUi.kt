@@ -792,7 +792,7 @@ private fun CloudRecordingsCard(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val store = remember { ClipStores.create(context, cloud) }
+    val store = remember { LocalAwareClipStore(context, ClipStores.create(context, cloud)) }
     val holder = remember { VideoHolder() }
 
     var cameras by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -824,6 +824,7 @@ private fun CloudRecordingsCard(
                     info = "Reproduzindo ${DvrKeys.timeLabel(clip.stamp)}" +
                         (if (DvrKeys.isMotion(clip.stamp)) " • movimento" else "") +
                         (if (DvrKeys.isOutage(clip.stamp)) " • ⚡ falta de energia" else "") +
+                        (if (LocalAwareClipStore.isLocal(clip)) " • guardado neste celular, ainda não enviado" else "") +
                         (if (live) " • quase ao vivo" else "")
                     holder.view?.setVideoURI(Uri.parse(playback.url), playback.headers)
                     holder.view?.start()
@@ -1187,7 +1188,8 @@ private fun CloudRecordingsCard(
                         ) {
                             rowClips.forEach { clip ->
                                 val isMotion = DvrKeys.isMotion(clip.stamp)
-                                val label = (if (DvrKeys.isOutage(clip.stamp)) "⚡" else "") +
+                                val label = (if (LocalAwareClipStore.isLocal(clip)) "📱" else "") +
+                                    (if (DvrKeys.isOutage(clip.stamp)) "⚡" else "") +
                                     (if (isMotion) "● " else "") + DvrKeys.timeLabel(clip.stamp)
                                 val onClick = {
                                     live = false
@@ -1221,7 +1223,7 @@ private fun CloudRecordingsCard(
                     }
 
                     Text(
-                        "● = clipe com movimento",
+                        "● = movimento  •  ⚡ = falta de energia  •  📱 = ainda neste celular",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }

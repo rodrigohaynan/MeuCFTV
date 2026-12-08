@@ -85,6 +85,11 @@ object ClipActions {
     }
 
     private fun download(source: PlaybackSource, output: OutputStream) {
+        if (source.url.startsWith("file:")) {
+            File(android.net.Uri.parse(source.url).path ?: throw IOException("Arquivo não encontrado"))
+                .inputStream().use { input -> input.copyTo(output, 64 * 1024) }
+            return
+        }
         val connection = URL(source.url).openConnection() as HttpURLConnection
         source.headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
         connection.connectTimeout = 15_000

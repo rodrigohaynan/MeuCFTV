@@ -13,6 +13,10 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+## Novidades da v0.19.3
+
+- Aba Gravações mostra também os clipes guardados no celular que ainda não subiram para a nuvem (📱), por exemplo durante uma falta de energia. Dá para assistir, baixar e compartilhar.
+
 ## Novidades da v0.19.2
 
 - Falta de energia: o 4G só é usado quando os dados móveis têm internet de verdade. Sem plano/sinal, os clipes ficam guardados no celular (sem gastar bateria tentando enviar) e o status diz isso.
