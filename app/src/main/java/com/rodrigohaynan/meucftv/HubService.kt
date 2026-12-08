@@ -201,6 +201,7 @@ class HubService : Service() {
             override fun run() {
                 HubHealth.ping(this@HubService)
                 applyOutageMode()
+                DvrStatus.outage = if (PowerOutage.active) PowerOutage.statusLine(this@HubService) else ""
                 if (PowerOutage.active) updateNotification()
                 // A cada 12 h: mantém a conta (Supabase grátis) ativa e o IP de internet das câmeras em dia.
                 if (minutes % 720 == 0) {
@@ -270,6 +271,7 @@ class HubService : Service() {
             remotePausedByOutage = false
         }
         applyOutageMode()
+        DvrStatus.outage = if (active) PowerOutage.statusLine(this) else ""
         updateNotification()
     }
 

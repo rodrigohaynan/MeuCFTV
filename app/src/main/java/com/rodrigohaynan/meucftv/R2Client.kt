@@ -173,7 +173,7 @@ class R2Client(config: CloudConfig) {
         val url = URL(
             "https://$host$path" + if (queryText.isNotEmpty()) "?$queryText" else ""
         )
-        val connection = url.openConnection() as HttpURLConnection
+        val connection = PowerOutage.openCloud(url)
         connection.requestMethod = method
         connection.connectTimeout = 15_000
         connection.readTimeout = 60_000

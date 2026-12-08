@@ -122,7 +122,7 @@ class DriveClipStore(private val context: Context) : ClipStore {
         val session = start.location ?: throw IOException("O Drive não abriu o envio")
 
         withToken { token ->
-            val connection = URL(session).openConnection() as HttpURLConnection
+            val connection = PowerOutage.openCloud(URL(session))
             try {
                 connection.requestMethod = "PUT"
                 connection.connectTimeout = 15_000
@@ -372,7 +372,7 @@ class DriveClipStore(private val context: Context) : ClipStore {
         allowError: Boolean = false
     ): Response {
         val response = withToken { token ->
-            val connection = URL(url).openConnection() as HttpURLConnection
+            val connection = PowerOutage.openCloud(URL(url))
             try {
                 connection.requestMethod = method
                 connection.connectTimeout = 15_000

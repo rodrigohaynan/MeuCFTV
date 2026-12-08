@@ -63,16 +63,23 @@ class PhoneCameraRecorder(
         private set
 
     private val saving: Boolean get() = mode == PhoneCamMode.SAVING
-    private val fps: Int get() = if (saving) SAVING_FPS else FPS
+
+    /** O aparelho recusou a imagem leve: na falta de energia grava na qualidade normal. */
+    @Volatile private var lightFailed = false
+    private val light: Boolean get() = saving && !lightFailed
+    private val fps: Int get() = if (light) SAVING_FPS else FPS
 
     /** Troca o modo refazendo a captura (mesmo caminho do religamento por erro). */
     fun setMode(newMode: PhoneCamMode) {
         if (newMode == mode) return
         mode = newMode
+        lightFailed = false
         val activeHandler = handler ?: return
+        // Cancela um religamento pendente: senão abriria a câmera duas vezes.
+        activeHandler.removeCallbacksAndMessages(null)
+        restartPending = false
         activeHandler.post {
             if (!running.get()) return@post
-            closePipeline()
             openPipeline()
         }
     }
@@ -112,6 +119,8 @@ class PhoneCameraRecorder(
     @SuppressLint("MissingPermission")
     private fun openPipeline() {
         if (!running.get()) return
+        // Nunca abre por cima de uma câmera já aberta (evita prender a câmera).
+        closePipeline()
 
         if (mode == PhoneCamMode.PAUSED) {
             onStatus("pausada: bateria em ${PowerOutage.batteryPct}% na falta de energia (volta com o carregador)")
@@ -161,13 +170,13 @@ class PhoneCameraRecorder(
                 setInteger(
                     MediaFormat.KEY_BIT_RATE,
                     when {
-                        saving -> 350_000
+                        light -> 350_000
                         settings.highQuality -> 1_500_000
                         else -> 700_000
                     }
                 )
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                if (saving && android.os.Build.VERSION.SDK_INT >= 29) {
+                if (light && android.os.Build.VERSION.SDK_INT >= 29) {
                     setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
                 }
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
@@ -187,7 +196,8 @@ class PhoneCameraRecorder(
                     }
 
                     override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
-                        onStatus("erro no codificador (${e.message ?: "?"})")
+                        if (light) lightFailed = true
+                        onStatus("erro no codificador (${describe(e)})")
                         scheduleRestart()
                     }
 
@@ -243,7 +253,8 @@ class PhoneCameraRecorder(
         } catch (error: SecurityException) {
             onStatus("o Android bloqueou a câmera; abra o MeuCFTV para liberar")
         } catch (error: Exception) {
-            onStatus("erro (${error.message ?: error.javaClass.simpleName}); tentando de novo")
+            if (light) lightFailed = true
+            onStatus("erro (${describe(error)}); tentando de novo")
             scheduleRestart()
         }
     }
@@ -277,17 +288,20 @@ class PhoneCameraRecorder(
                             }
                             captureSession.setRepeatingRequest(builder.build(), null, handler)
                             onStatus(
-                                if (saving) "⚡ falta de energia: gravando leve (480p, só movimento)"
+                                if (light) "⚡ falta de energia: gravando leve (480p, só movimento)"
+                                else if (saving) "⚡ falta de energia: gravando (só movimento)"
                                 else if (recordClips) "gravando e transmitindo ao vivo"
                                 else "transmitindo ao vivo (sem gravar: nuvem não configurada)"
                             )
                         } catch (error: Exception) {
-                            onStatus("falha ao iniciar captura (${error.message ?: "?"})")
+                            if (light) lightFailed = true
+                            onStatus("falha ao iniciar captura (${describe(error)})")
                             scheduleRestart()
                         }
                     }
 
                     override fun onConfigureFailed(captureSession: CameraCaptureSession) {
+                        if (light) lightFailed = true
                         onStatus("falha ao configurar a câmera; tentando de novo")
                         scheduleRestart()
                     }
@@ -295,7 +309,7 @@ class PhoneCameraRecorder(
                 handler
             )
         } catch (error: Exception) {
-            onStatus("falha ao configurar a câmera (${error.message ?: "?"})")
+            onStatus("falha ao configurar a câmera (${describe(error)})")
             scheduleRestart()
         }
     }
@@ -471,6 +485,10 @@ class PhoneCameraRecorder(
         writer = null
     }
 
+    private fun describe(error: Throwable): String =
+        error.message?.takeIf { it.isNotBlank() }?.let { "${error.javaClass.simpleName}: $it" }
+            ?: error.javaClass.simpleName
+
     private fun scheduleRestart() {
         val activeHandler = handler ?: return
         if (!running.get() || restartPending) return
@@ -499,7 +517,7 @@ class PhoneCameraRecorder(
     }
 
     private fun pickSize(characteristics: CameraCharacteristics): Size {
-        val targetHeight = if (settings.highQuality && !saving) 720 else 480
+        val targetHeight = if (settings.highQuality && !light) 720 else 480
         val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         val sizes: Array<Size> = map?.getOutputSizes(MediaCodec::class.java)
             ?: map?.getOutputSizes(SurfaceTexture::class.java)

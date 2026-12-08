@@ -22,8 +22,11 @@ object DvrStatus {
 
     fun clearCameras() = cameras.clear()
 
+    /** Linha de falta de energia (vazia fora dela). */
+    @Volatile var outage = ""
+
     fun summary(): String =
-        (listOf(recorder) + cameras.toSortedMap().map { "${it.key}: ${it.value}" } + listOf(uploader))
+        (listOf(outage, recorder) + cameras.toSortedMap().map { "${it.key}: ${it.value}" } + listOf(uploader))
             .filter { it.isNotBlank() }
             .joinToString("\n")
 }

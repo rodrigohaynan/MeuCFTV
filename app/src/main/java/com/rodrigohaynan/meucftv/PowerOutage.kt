@@ -12,6 +12,8 @@ import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -52,7 +54,7 @@ object PowerOutage {
     private var candidateSince = 0L
     private var clearSince = 0L
     private var cellCallback: ConnectivityManager.NetworkCallback? = null
-    private var cellNetwork: Network? = null
+    @Volatile private var cellNetwork: Network? = null
     private var lastCellTry = 0L
 
     private val tick = object : Runnable {
@@ -82,6 +84,16 @@ object PowerOutage {
         main.post {
             if (active && value) requestCellular() else if (!value) releaseCellular()
         }
+    }
+
+    /**
+     * Conexão com a nuvem: na falta de energia sai pelo 4G; o resto do app (câmeras da
+     * rede de casa, ao vivo) continua no Wi‑Fi.
+     */
+    fun openCloud(url: URL): HttpURLConnection {
+        val network = cellNetwork
+        return (if (active && network != null) network.openConnection(url) else url.openConnection())
+            as HttpURLConnection
     }
 
     /** Pode enviar clipes agora? (com o 4G desligado, a fila espera a energia voltar) */
@@ -219,16 +231,14 @@ object PowerOutage {
         lastCellTry = SystemClock.elapsedRealtime()
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                // Só os envios para a nuvem saem por aqui (ver openCloud).
                 cellNetwork = network
-                // Todo o app (envio dos clipes) passa a sair pelo 4G.
-                runCatching { cm.bindProcessToNetwork(network) }
                 cellularStatus = "enviando pelo 4G"
             }
 
             override fun onLost(network: Network) {
                 if (cellNetwork == network) {
                     cellNetwork = null
-                    runCatching { cm.bindProcessToNetwork(null) }
                     cellularStatus = "sinal de dados móveis perdido; tentando de novo"
                 }
             }
@@ -260,8 +270,9 @@ object PowerOutage {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
         cellCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
         cellCallback = null
-        if (cellNetwork != null) runCatching { cm.bindProcessToNetwork(null) }
         cellNetwork = null
+        // Versões antigas ligavam o app todo ao 4G: garante que isso foi desfeito.
+        runCatching { if (cm.boundNetworkForProcess != null) cm.bindProcessToNetwork(null) }
     }
 
     // ---------- Textos ----------
