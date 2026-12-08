@@ -1011,6 +1011,7 @@ private fun HubCard(
 
             if (enabled) {
                 HubKeepAliveSection()
+                PowerOutageSection()
             }
         }
     }

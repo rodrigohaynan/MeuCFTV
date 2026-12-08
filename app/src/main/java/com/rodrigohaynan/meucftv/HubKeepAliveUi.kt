@@ -120,3 +120,79 @@ fun HubKeepAliveSection() {
         )
     }
 }
+
+/** "Falta de energia": gravar leve na bateria e enviar pelo 4G. */
+@Composable
+fun PowerOutageSection() {
+    val context = LocalContext.current
+    var settings by remember { mutableStateOf(PowerOutage.settings(context)) }
+    var status by remember { mutableStateOf(PowerOutage.statusLine(context)) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            status = PowerOutage.statusLine(context)
+            delay(2_000)
+        }
+    }
+
+    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Falta de energia", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Quando o carregador e o Wi‑Fi caem juntos, a câmera deste celular continua gravando na " +
+                "bateria e guarda os clipes no celular. Quando a internet volta, tudo sobe para a nuvem. " +
+                "As câmeras Yoosee/iCSee desligam sem energia (só com nobreak).",
+            style = MaterialTheme.typography.bodySmall
+        )
+        androidx.compose.foundation.layout.Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Economizar bateria", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "480p, só clipes com movimento, acesso remoto pausado. Com " +
+                        "${PowerOutage.LOW_BATTERY_PCT}% de bateria a gravação pausa para o celular não desligar.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            androidx.compose.material3.Switch(
+                checked = settings.saveBattery,
+                onCheckedChange = {
+                    PowerOutage.setSaveBattery(context, it)
+                    settings = PowerOutage.settings(context)
+                }
+            )
+        }
+        androidx.compose.foundation.layout.Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Enviar pelo 4G (se tiver chip)", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Os clipes sobem na hora pelos dados móveis. Deixe os dados móveis ligados no Android. " +
+                        "Gasta pouco: cerca de 2 a 3 MB por minuto com movimento.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            androidx.compose.material3.Switch(
+                checked = settings.use4g,
+                onCheckedChange = {
+                    PowerOutage.setUse4g(context, it)
+                    settings = PowerOutage.settings(context)
+                }
+            )
+        }
+        if (status.isNotBlank()) {
+            Text(
+                status,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (PowerOutage.active) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}

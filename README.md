@@ -13,6 +13,12 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+## Novidades da v0.19.0
+
+- **Modo falta de energia:** quando o carregador e o Wi‑Fi caem juntos, a câmera do celular continua gravando na bateria (480p, 10 quadros/s, só movimento), o acesso remoto pausa e os clipes ficam guardados no celular. Com 15% de bateria a gravação pausa para o celular não desligar.
+- **Envio pelo 4G:** se o celular tiver chip com dados móveis, os clipes da falta de energia sobem na hora (pode desligar em Configurações › Hub › Falta de energia).
+- Na aba Gravações, os clipes gravados na falta de energia aparecem com ⚡.
+
 ## Novidades da v0.18.1
 
 - **Câmera do celular Hub fora de casa:** o Hub sempre encontra a própria câmera, mesmo quando o celular de fora tem um IP antigo dele (o roteador troca o IP depois de reiniciar ou de queda de energia).

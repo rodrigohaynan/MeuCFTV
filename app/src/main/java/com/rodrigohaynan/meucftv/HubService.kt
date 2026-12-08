@@ -200,6 +200,8 @@ class HubService : Service() {
             var minutes = 0
             override fun run() {
                 HubHealth.ping(this@HubService)
+                applyOutageMode()
+                if (PowerOutage.active) updateNotification()
                 // A cada 12 h: mantém a conta (Supabase grátis) ativa e o IP de internet das câmeras em dia.
                 if (minutes % 720 == 0) {
                     Thread({
@@ -249,7 +251,41 @@ class HubService : Service() {
         // Acesso remoto: atende celulares fora de casa (sem Tailscale).
         RemoteAccessHost.start(this) { PhoneCameraStore(this).load().name }
 
+        // Falta de energia: grava leve, pausa o acesso remoto e envia pelo 4G.
+        PowerOutage.start(this) { onOutageChanged(it) }
+
         updateNotification()
+    }
+
+    private var remotePausedByOutage = false
+
+    private fun onOutageChanged(active: Boolean) {
+        if (!running.get()) return
+        val saveBattery = PowerOutage.settings(this).saveBattery
+        if (active && saveBattery && !remotePausedByOutage) {
+            RemoteAccessHost.stop()
+            remotePausedByOutage = true
+        } else if ((!active || !saveBattery) && remotePausedByOutage) {
+            RemoteAccessHost.start(this) { PhoneCameraStore(this).load().name }
+            remotePausedByOutage = false
+        }
+        applyOutageMode()
+        updateNotification()
+    }
+
+    /** Escolhe como a câmera deste celular grava agora. */
+    private fun applyOutageMode() {
+        val recorder = phoneRecorder ?: return
+        val mode = when {
+            !PowerOutage.active -> PhoneCamMode.NORMAL
+            PowerOutage.batteryPct in 0..PowerOutage.LOW_BATTERY_PCT -> PhoneCamMode.PAUSED
+            PowerOutage.settings(this).saveBattery -> PhoneCamMode.SAVING
+            else -> PhoneCamMode.NORMAL
+        }
+        if (recorder.mode != mode) {
+            recorder.setMode(mode)
+            updateNotification()
+        }
     }
 
     private fun startDvr() {
@@ -298,7 +334,8 @@ class HubService : Service() {
                     ClipStores.create(this, cloud),
                     cloud.quotaBytes,
                     outbox,
-                    hubInfo = { currentHubInfo() }
+                    hubInfo = { currentHubInfo() },
+                    canUpload = { PowerOutage.uploadAllowed(this) }
                 ) {
                     DvrStatus.uploader = it
                 }.also {
@@ -392,6 +429,7 @@ class HubService : Service() {
         }.also {
             it.start()
         }
+        applyOutageMode()
 
         PhoneLiveServer.start(
             settings.name,
@@ -434,6 +472,7 @@ class HubService : Service() {
                 "Versão do app: $version",
                 keepAlive,
                 HubHealth.lastGap(this).orEmpty(),
+                PowerOutage.statusLine(this),
                 "Acesso remoto: ${RemoteAccessHost.status}",
                 head,
                 "Marcadas para gravar: " + recording.ifBlank { "nenhuma câmera IP" },
@@ -480,6 +519,8 @@ class HubService : Service() {
         }
 
         RemoteAccessHost.stop()
+        PowerOutage.stop()
+        remotePausedByOutage = false
 
         stopDvr()
 
@@ -668,7 +709,14 @@ class HubService : Service() {
                 .bestRemoteAddress()
 
         val text =
-            if (remote != null) {
+            if (PowerOutage.active) {
+                "⚡ Falta de energia • bateria ${PowerOutage.batteryPct}% • " +
+                    when {
+                        phoneRecorder?.mode == PhoneCamMode.PAUSED -> "gravação pausada para poupar bateria"
+                        phoneRecorder?.mode == PhoneCamMode.SAVING -> "gravando leve"
+                        else -> "gravando"
+                    }
+            } else if (remote != null) {
                 "Ativo • $remote • RTSP $RTSP_PROXY_PORT • ONVIF $ONVIF_PROXY_PORT" +
                     (if (dvrRecorders.isNotEmpty() || phoneRecorder != null) " • DVR nuvem" else "")
             } else {

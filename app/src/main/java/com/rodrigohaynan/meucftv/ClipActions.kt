@@ -17,7 +17,7 @@ import java.net.URL
 object ClipActions {
 
     fun displayName(stampOrKey: String, camera: String): String {
-        val stamp = DvrKeys.stamp(stampOrKey).removeSuffix(DvrKeys.MOTION_SUFFIX)
+        val stamp = DvrKeys.stamp(stampOrKey).removeSuffix(DvrKeys.MOTION_SUFFIX).replace(DvrKeys.OUTAGE_TAG, "")
         return "MeuCFTV_${camera}_$stamp.mp4"
     }
 

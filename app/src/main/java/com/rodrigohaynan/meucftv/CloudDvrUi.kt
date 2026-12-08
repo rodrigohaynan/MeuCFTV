@@ -823,6 +823,7 @@ private fun CloudRecordingsCard(
                 .onSuccess { playback ->
                     info = "Reproduzindo ${DvrKeys.timeLabel(clip.stamp)}" +
                         (if (DvrKeys.isMotion(clip.stamp)) " • movimento" else "") +
+                        (if (DvrKeys.isOutage(clip.stamp)) " • ⚡ falta de energia" else "") +
                         (if (live) " • quase ao vivo" else "")
                     holder.view?.setVideoURI(Uri.parse(playback.url), playback.headers)
                     holder.view?.start()
@@ -1181,7 +1182,8 @@ private fun CloudRecordingsCard(
                         ) {
                             rowClips.forEach { clip ->
                                 val isMotion = DvrKeys.isMotion(clip.stamp)
-                                val label = (if (isMotion) "● " else "") + DvrKeys.timeLabel(clip.stamp)
+                                val label = (if (DvrKeys.isOutage(clip.stamp)) "⚡" else "") +
+                                    (if (isMotion) "● " else "") + DvrKeys.timeLabel(clip.stamp)
                                 val onClick = {
                                     live = false
                                     play(clip)

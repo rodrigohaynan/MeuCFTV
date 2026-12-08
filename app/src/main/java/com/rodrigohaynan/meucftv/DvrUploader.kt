@@ -19,6 +19,8 @@ class DvrUploader(
     private val quotaBytes: Long,
     private val outbox: File,
     private val hubInfo: () -> String? = { null },
+    /** Falta de energia com o envio pelo 4G desligado: a fila espera. */
+    private val canUpload: () -> Boolean = { true },
     private val onStatus: (String) -> Unit
 ) {
     private val running = AtomicBoolean(false)
@@ -47,6 +49,15 @@ class DvrUploader(
         while (running.get()) {
             try {
                 trimLocal()
+
+                if (!canUpload()) {
+                    onStatus(
+                        "Nuvem: falta de energia • ${readyFiles().size} clipes guardados no celular, " +
+                            "sobem quando a internet voltar"
+                    )
+                    if (!sleep(15_000)) break
+                    continue
+                }
 
                 val next = readyFiles().firstOrNull()
                 if (next == null) {

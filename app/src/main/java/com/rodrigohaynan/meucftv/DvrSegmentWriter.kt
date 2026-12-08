@@ -76,6 +76,10 @@ internal class SegmentWriter(
     private val segmentSeconds: Int,
     motionSensitivity: Int = 0,
     private val orientationHint: Int = 0,
+    /** Falta de energia: marca os clipes com "_queda". */
+    private val outage: Boolean = false,
+    /** Falta de energia: guarda só os clipes com movimento (economiza bateria, espaço e 4G). */
+    private val motionOnly: Boolean = false,
     private val onStatus: (String) -> Unit
 ) {
     var framesWritten = 0L
@@ -427,8 +431,20 @@ internal class SegmentWriter(
             runCatching { activeMuxer.release() }
         }
 
-        val destination = if (hasMotion && target != null) {
-            File(target.parentFile, target.name.removeSuffix(".mp4") + DvrKeys.MOTION_SUFFIX + ".mp4")
+        if (ok && motionOnly && !hasMotion) {
+            runCatching { part?.delete() }
+            onStatus("DVR: ${clock()} sem movimento, clipe não guardado (falta de energia)")
+            return
+        }
+
+        val destination = if ((hasMotion || outage) && target != null) {
+            File(
+                target.parentFile,
+                target.name.removeSuffix(".mp4") +
+                    (if (outage) DvrKeys.OUTAGE_TAG else "") +
+                    (if (hasMotion) DvrKeys.MOTION_SUFFIX else "") +
+                    ".mp4"
+            )
         } else {
             target
         }

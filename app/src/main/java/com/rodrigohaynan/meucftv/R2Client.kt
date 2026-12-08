@@ -395,8 +395,12 @@ class R2Client(config: CloudConfig) {
 object DvrKeys {
     const val ROOT = "dvr/"
     const val MOTION_SUFFIX = "_mov"
+    /** Clipe gravado durante uma falta de energia (vem antes do "_mov"). */
+    const val OUTAGE_TAG = "_queda"
 
     fun isMotion(key: String): Boolean = stamp(key).endsWith(MOTION_SUFFIX)
+
+    fun isOutage(key: String): Boolean = stamp(key).contains(OUTAGE_TAG)
 
     private fun stampFormat() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
 
