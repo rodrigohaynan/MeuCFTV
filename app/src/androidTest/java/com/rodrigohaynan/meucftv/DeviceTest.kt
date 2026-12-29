@@ -32,6 +32,11 @@ class DeviceTest {
         return condition()
     }
 
+    private fun threads(): String = Thread.getAllStackTraces()
+        .filterKeys { it.name.startsWith("MeuCFTV") }
+        .map { (thread, stack) -> thread.name + ": " + stack.take(12).joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" } }
+        .joinToString(" || ")
+
     /** Câmera do celular: grava clipes que abrem, transmite ao vivo e troca de modo sem travar. */
     @Test
     fun cameraDoCelularGravaETransmite() {
@@ -52,7 +57,8 @@ class DeviceTest {
         PhoneLiveServer.start("Teste", "12345678")
         recorder.start()
         try {
-            assertTrue("sem clipe normal: $log", waitFor(60_000) { clips().isNotEmpty() })
+            val recorded = waitFor(60_000) { clips().isNotEmpty() }
+            assertTrue("sem clipe normal: $log ${threads()}", recorded)
 
             val live = CameraConfig(
                 host = "127.0.0.1", rtspPort = PhoneLiveServer.PORT, rtspPath = PhoneLiveServer.PATH,
@@ -67,7 +73,8 @@ class DeviceTest {
             recorder.setMode(PhoneCamMode.COOLING)
             Thread.sleep(2_000)
             val before = clips().size
-            assertTrue("parou depois de trocar de modo: $log", waitFor(60_000) { clips().size >= before + 1 })
+            val resumed = waitFor(60_000) { clips().size >= before + 1 }
+            assertTrue("parou depois de trocar de modo: $log ${threads()}", resumed)
 
             val clip = clips().first()
             val info = MediaMetadataRetriever().apply { setDataSource(clip.absolutePath) }

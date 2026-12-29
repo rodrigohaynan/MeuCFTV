@@ -92,6 +92,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -113,6 +115,12 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back virtualscene
           script: bash tools/teste-emulador.sh
+      - name: Save screens to the ci-telas branch (audit branches only)
+        if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/auditoria-')
+        run: |
+          cd telas && git init -q -b ci-telas && git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm telas
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-telas
       - name: Upload screens
         if: always()
         uses: actions/upload-artifact@v4

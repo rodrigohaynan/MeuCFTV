@@ -133,10 +133,10 @@ class PhoneCameraRecorder(
         if (!running.compareAndSet(false, true)) return
         val newThread = HandlerThread("MeuCFTV-PhoneCam").apply { start() }
         thread = newThread
-        handler = Handler(newThread.looper).also {
-            it.post { openPipeline() }
-            it.postDelayed(stallCheck, 10_000L)
-        }
+        val newHandler = Handler(newThread.looper)
+        handler = newHandler // antes de abrir: a captura usa este campo
+        newHandler.post { openPipeline() }
+        newHandler.postDelayed(stallCheck, 10_000L)
     }
 
     fun stop() {
