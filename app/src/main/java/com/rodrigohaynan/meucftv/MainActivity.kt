@@ -776,7 +776,15 @@ private fun MeuCftvApp() {
                                 val wasEmpty = cameras.isEmpty()
                                 val isSelected = camera.id == selectedCameraId
                                 if (isSelected) stopLiveActivity()
-                                val saved = registry.upsert(camera)
+                                // IP trocado à mão pode ser outra câmera: reaprende a identidade dela.
+                                val previousHost = cameras.firstOrNull { it.id == camera.id }?.config?.host
+                                val saved = registry.upsert(
+                                    if (previousHost != null && previousHost != camera.config.host) {
+                                        camera.copy(config = camera.config.copy(deviceId = ""))
+                                    } else {
+                                        camera
+                                    }
+                                )
                                 refreshCameras()
                                 if (isSelected) audioDetected = false
                                 status = "Câmera ${saved.config.name} salva"

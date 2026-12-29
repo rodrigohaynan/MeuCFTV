@@ -14,12 +14,13 @@ tap() {
     pos=$(adb exec-out cat /sdcard/ui.xml | python3 -c '
 import re,sys
 t=sys.argv[1]
+found=[]
 for m in re.finditer(r"<node [^>]*>", sys.stdin.read()):
     n=m.group(0)
     txt=re.search(r"\btext=\"([^\"]*)\"", n).group(1)
-    if t in txt:
-        a=list(map(int,re.findall(r"\d+", re.search(r"bounds=\"([^\"]*)\"", n).group(1))))
-        if a[3]-a[1] > 10: print((a[0]+a[2])//2,(a[1]+a[3])//2); break
+    a=list(map(int,re.findall(r"\d+", re.search(r"bounds=\"([^\"]*)\"", n).group(1))))
+    if t in txt and a[3]-a[1] > 10: found.append((txt!=t, (a[0]+a[2])//2, (a[1]+a[3])//2))
+if found: print(*sorted(found, key=lambda f: f[0])[0][1:])
 ' "$1")
     if [ -n "$pos" ]; then adb shell input tap $pos; sleep 2; return 0; fi
     adb shell input swipe 540 1500 540 900 300; sleep 1
@@ -56,8 +57,12 @@ adb install -g dist/MeuCFTV.apk || error "a versao final nao instalou"
 adb logcat -c
 adb shell am start -W -n $PKG/.MainActivity
 sleep 6; shot 1-inicio
-tap_switch && tap "Ligar a câmera e mostrar"
-sleep 5; adb shell input keyevent BACK   # pedido de "sem restrição de bateria" do Android
+tap_switch; shot 2-a-chave
+tap "Salvar"; sleep 2
+tap "Ligar a câmera e mostrar"
+sleep 6; shot 2-b-pedido
+# Pedido de "sem restrição de bateria" do Android, se aparecer.
+adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -qi "battery" && adb shell input keyevent BACK
 adb shell am start -n $PKG/.MainActivity; sleep 20; shot 2-camera
 tap "Ao vivo" ; sleep 20; shot 3-aovivo
 tap "Gravações"; sleep 4; shot 4-gravacoes

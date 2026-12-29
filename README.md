@@ -13,6 +13,30 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+## Novidades da v0.20.0 (auditoria completa)
+
+**Gravação**
+- Movimento na câmera do celular: agora compara a imagem (antes quase nunca acusava).
+- A câmera do celular religa sozinha se parar de mandar imagem, e não fica mais presa ao trocar de modo.
+- Clipes com movimento e de falta de energia ficam guardados cerca de 4x mais tempo que os parados.
+- Um clipe com defeito não trava mais a fila, e um envio interrompido no meio desiste em 45 s.
+- Se o Wi‑Fi de casa cair, pelos dados móveis sobem só os clipes com movimento.
+- Celular quente (45 °C): grava em imagem leve até esfriar.
+
+**Conexão**
+- Câmera que mudou de IP (queda de energia, roteador reiniciado) é achada de novo pelo Hub.
+- O ao vivo e o mosaico reconectam sozinhos; com o app minimizado, param de gastar dados.
+- Aviso no celular que assiste quando o Hub sai do ar e quando volta.
+- Aviso de versão nova em Configurações.
+
+**Segurança**
+- APK final não depurável, sem cópia de dados para backup.
+- O Hub só aceita conexões da rede de casa ou do túnel, e trava quem erra a senha muitas vezes.
+- O túnel remoto não abre portas de administração da rede.
+
+**Qualidade**
+- Testes automáticos e teste em emulador Android antes de publicar cada versão.
+
 ## Novidades da v0.19.5
 
 - Player novo nas Gravações (Media3/ExoPlayer): toca os clipes guardados no celular e os da nuvem, com barra de tempo e pausa.
