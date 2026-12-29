@@ -179,8 +179,10 @@ object PhoneLiveServer {
         val nals = splitAnnexB(annexB)
         if (nals.isEmpty()) return
         val timestamp = ptsUs * 90L / 1_000L
+        // Alguns codificadores não marcam o quadro-chave: confere também pelo conteúdo.
+        val isKey = key || nals.any { it.isNotEmpty() && (it[0].toInt() and 0x1F) == 5 }
         for (client in clients) {
-            if (client.playing) client.offer(nals, timestamp, key)
+            if (client.playing) client.offer(nals, timestamp, isKey)
         }
     }
 

@@ -90,6 +90,75 @@ class DeviceTest {
         assertTrue("sobrou clipe aberto", outbox.listFiles().orEmpty().none { it.name.endsWith(".part") })
     }
 
+    /** Assiste ao vivo pelo RTSP, com e sem gravação, e confere se vídeo e som chegam. */
+    @Test
+    fun aoVivoEntregaVideoESom() {
+        context.startActivity(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        Thread.sleep(3_000)
+        for (recording in listOf(true, false)) {
+            val outbox = File(context.cacheDir, "teste_vivo").apply { mkdirs() }
+            val log = CopyOnWriteArrayList<String>()
+            val recorder = PhoneCameraRecorder(
+                context, PhoneCameraSettings(enabled = true), "Vivo",
+                CloudConfig(segmentSeconds = 10, dvrEnabled = true, motionSensitivity = 2), outbox,
+                recordClips = recording
+            ) { log += it }
+            PhoneLiveServer.start("Vivo", "12345678")
+            recorder.start()
+            try {
+                Thread.sleep(8_000)
+                val received = watch(15_000)
+                assertTrue("gravando=$recording recebeu $received; $log; ${threads()}",
+                    received.getOrDefault(0, 0) > 50 && received.getOrDefault(2, 0) > 50)
+            } finally {
+                recorder.stop()
+                PhoneLiveServer.stop()
+                outbox.deleteRecursively()
+            }
+            Thread.sleep(3_000)
+        }
+    }
+
+    /** Pacotes recebidos por canal (0 = vídeo, 2 = som). */
+    private fun watch(ms: Long): Map<Int, Int> {
+        val counts = HashMap<Int, Int>()
+        java.net.Socket("127.0.0.1", PhoneLiveServer.PORT).use { socket ->
+            socket.soTimeout = 5_000
+            val input = java.io.DataInputStream(java.io.BufferedInputStream(socket.getInputStream()))
+            val auth = java.util.Base64.getEncoder().encodeToString("admin:12345678".toByteArray())
+            val base = "rtsp://127.0.0.1:${PhoneLiveServer.PORT}${PhoneLiveServer.PATH}"
+            fun send(method: String, url: String, extra: String = "") {
+                socket.getOutputStream().write(
+                    "$method $url RTSP/1.0\r\nCSeq: 1\r\nAuthorization: Basic $auth\r\n$extra\r\n".toByteArray()
+                )
+                var length = 0
+                while (true) {
+                    @Suppress("DEPRECATION") val line = input.readLine() ?: break
+                    if (line.startsWith("Content-Length:")) length = line.substringAfter(':').trim().toInt()
+                    if (line.isEmpty()) break
+                }
+                input.skipBytes(length)
+            }
+            send("DESCRIBE", base)
+            send("SETUP", "$base/trackID=0", "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n")
+            send("SETUP", "$base/trackID=1", "Transport: RTP/AVP/TCP;unicast;interleaved=2-3\r\n")
+            send("PLAY", base)
+            val until = SystemClock.elapsedRealtime() + ms
+            runCatching {
+                while (SystemClock.elapsedRealtime() < until) {
+                    if (input.readUnsignedByte() != '$'.code) continue
+                    val channel = input.readUnsignedByte()
+                    val size = input.readUnsignedShort()
+                    input.readFully(ByteArray(size))
+                    counts[channel] = (counts[channel] ?: 0) + 1
+                }
+            }.onFailure { counts[-1] = 1 }
+        }
+        return counts
+    }
+
     @Test
     fun senhasDasCamerasSobrevivemAMudancas() {
         val registry = CameraRegistry(context)
