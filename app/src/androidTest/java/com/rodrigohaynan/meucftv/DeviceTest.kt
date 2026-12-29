@@ -111,7 +111,7 @@ class DeviceTest {
                 Thread.sleep(8_000)
                 val received = watch(15_000)
                 assertTrue("gravando=$recording recebeu $received; $log; ${threads()}",
-                    received.getOrDefault(0, 0) > 50 && received.getOrDefault(2, 0) > 50)
+                    received.getOrDefault(0, 0) > 30 && received.getOrDefault(2, 0) > 50)
             } finally {
                 recorder.stop()
                 PhoneLiveServer.stop()

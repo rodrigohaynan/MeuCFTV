@@ -25,6 +25,8 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 **Conexão**
 - Câmera que mudou de IP (queda de energia, roteador reiniciado) é achada de novo pelo Hub.
+- O ao vivo do celular-câmera abre na hora, mesmo com pouca luz ou celular lento.
+- Corrigida a tela preta no Ao vivo em Android 11 ou anterior.
 - O ao vivo e o mosaico reconectam sozinhos; com o app minimizado, param de gastar dados.
 - Aviso no celular que assiste quando o Hub sai do ar e quando volta.
 - Aviso de versão nova em Configurações.

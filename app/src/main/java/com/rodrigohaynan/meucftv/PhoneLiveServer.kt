@@ -103,6 +103,17 @@ object PhoneLiveServer {
 
     /** Situação da gravação neste Hub, mandada aos outros celulares no OPTIONS. */
     @Volatile var statusProvider: () -> String = { "" }
+    /** Pede ao codificador um quadro completo já: quem acabou de conectar vê a imagem na hora. */
+    @Volatile var requestKeyFrame: (() -> Unit)? = null
+    @Volatile private var lastKeyRequestAt = 0L
+
+    private fun askKeyFrame() {
+        val now = System.nanoTime() / 1_000_000L
+        if (now - lastKeyRequestAt < 1_000L) return
+        lastKeyRequestAt = now
+        runCatching { requestKeyFrame?.invoke() }
+    }
+
     @Volatile private var sps: ByteArray? = null
     @Volatile private var pps: ByteArray? = null
 
@@ -400,7 +411,10 @@ object PhoneLiveServer {
 
         fun offer(nals: List<ByteArray>, timestamp: Long, key: Boolean) {
             if (closed) return
-            if (waitingKey && !key) return
+            if (waitingKey && !key) {
+                askKeyFrame()
+                return
+            }
 
             val frame = ArrayList<ByteArray>(nals.size + 2)
             if (key) {

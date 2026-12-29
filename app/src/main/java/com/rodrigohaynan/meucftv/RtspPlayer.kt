@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -269,7 +270,8 @@ private fun RtspPlayerConnection(
 
         Box(modifier = modifier) {
             AndroidView(
-                modifier = Modifier.fillMaxSize(),
+                // Sem o recorte, no Android 11 ou anterior o vídeo pinta a tela toda de preto.
+                modifier = Modifier.fillMaxSize().clipToBounds(),
                 factory = { context ->
                     RtspSurfaceView(context).also { rtspView ->
                         view = rtspView

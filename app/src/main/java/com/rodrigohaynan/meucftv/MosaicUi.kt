@@ -31,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -323,7 +324,8 @@ private fun MosaicLiveTile(
         Box(modifier = modifier.clickable(onClick = onClick)) {
             if (routed != null) {
                 AndroidView(
-                    modifier = Modifier.fillMaxSize(),
+                    // Sem o recorte, no Android 11 ou anterior o vídeo pinta a tela toda de preto.
+                    modifier = Modifier.fillMaxSize().clipToBounds(),
                     factory = { ctx ->
                         RtspSurfaceView(ctx).also { rtspView ->
                             view = rtspView
@@ -458,7 +460,8 @@ private fun MosaicCloudTile(
 
     Box(modifier = modifier.clickable(onClick = onClick)) {
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            // Sem o recorte, no Android 11 ou anterior o vídeo pinta a tela toda de preto.
+            modifier = Modifier.fillMaxSize().clipToBounds(),
             factory = { ctx ->
                 VideoView(ctx).apply {
                     setOnPreparedListener { player ->

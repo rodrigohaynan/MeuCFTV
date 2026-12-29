@@ -267,6 +267,19 @@ class PhoneCameraRecorder(
             val surface = codec.createInputSurface()
             codec.start()
             inputSurface = surface
+            PhoneLiveServer.requestKeyFrame = {
+                handler?.post {
+                    if (codec === encoder) {
+                        runCatching {
+                            codec.setParameters(
+                                android.os.Bundle().apply {
+                                    putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
 
             // O microfone vai para o ao vivo sempre que "Gravar o som" está ligado;
             // nos clipes só entra se a nuvem também estiver com áudio ligado.
@@ -581,6 +594,7 @@ class PhoneCameraRecorder(
 
     private fun closePipeline() {
         generation++
+        PhoneLiveServer.requestKeyFrame = null
         audioRunning = false
         runCatching { audioThread?.join(1_500) }
         audioThread = null
