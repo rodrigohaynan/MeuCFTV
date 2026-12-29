@@ -27,6 +27,19 @@ for m in re.finditer(r"<node [^>]*>", sys.stdin.read()):
   echo "nao achei na tela: $1"; return 1
 }
 
+# Liga a primeira chave (Switch) da tela: "Usar este celular como câmera".
+tap_switch() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  pos=$(adb exec-out cat /sdcard/ui.xml | python3 -c '
+import re,sys
+for m in re.finditer(r"<node [^>]*checkable=\"true\"[^>]*>", sys.stdin.read()):
+    a=list(map(int,re.findall(r"\d+", re.search(r"bounds=\"([^\"]*)\"", m.group(0)).group(1))))
+    print((a[0]+a[2])//2,(a[1]+a[3])//2); break
+')
+  [ -n "$pos" ] || { echo "sem chave na tela"; return 1; }
+  adb shell input tap $pos; sleep 2
+}
+
 echo "== Testes no aparelho"
 adb install -r -g dist/teste-app.apk && adb install -r -g dist/teste-runner.apk || error "nao instalou o app de teste"
 adb logcat -c
@@ -43,7 +56,9 @@ adb install -g dist/MeuCFTV.apk || error "a versao final nao instalou"
 adb logcat -c
 adb shell am start -W -n $PKG/.MainActivity
 sleep 6; shot 1-inicio
-tap "Ligar a câmera e mostrar" && { sleep 25; shot 2-camera; }
+tap_switch && tap "Ligar a câmera e mostrar"
+sleep 5; adb shell input keyevent BACK   # pedido de "sem restrição de bateria" do Android
+adb shell am start -n $PKG/.MainActivity; sleep 20; shot 2-camera
 tap "Ao vivo" ; sleep 20; shot 3-aovivo
 tap "Gravações"; sleep 4; shot 4-gravacoes
 tap "Configurações"; sleep 3; shot 5-config
@@ -53,6 +68,7 @@ adb shell input keyevent HOME; sleep 5
 adb shell am start -W -n $PKG/.MainActivity; sleep 15; shot 6-voltou
 adb shell dumpsys activity services $PKG | grep -E "ServiceRecord|isForeground" | head
 adb shell pidof $PKG || error "o app fechou"
+adb shell dumpsys activity services $PKG | grep -q "HubService" || error "o Hub nao ficou ligado"
 adb logcat -d > telas/log-release.txt
 if grep -E "FATAL EXCEPTION|Fatal signal|ANR in $PKG" telas/log-release.txt; then
   error "o app travou na versao final"

@@ -113,7 +113,7 @@ jobs:
           arch: x86_64
           profile: pixel_4
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back virtualscene
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
           script: bash tools/teste-emulador.sh
       - name: Save screens to the ci-telas branch (audit branches only)
         if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/auditoria-')
