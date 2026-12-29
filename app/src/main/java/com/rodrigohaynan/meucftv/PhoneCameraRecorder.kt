@@ -11,6 +11,9 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
+import android.graphics.ImageFormat
+import android.media.ImageReader
+import android.os.SystemClock
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaCodec
@@ -29,14 +32,15 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
+/** Normal; leve para esfriar; leve na falta de energia; pausada (bateria baixa sem energia). */
+enum class PhoneCamMode { NORMAL, COOLING, SAVING, PAUSED }
+
 /**
  * Usa a câmera do próprio celular Hub como mais uma câmera do DVR:
  * Camera2 -> codificador H.264 do aparelho -> clipes MP4 (mesmo [SegmentWriter]
- * das câmeras IP, com movimento) + microfone em AAC.
+ * das câmeras IP) + microfone em AAC. O movimento é visto numa cópia pequena da
+ * imagem ([LumaMotionDetector]).
  */
-/** Normal; leve (falta de energia); pausada (bateria baixa na falta de energia). */
-enum class PhoneCamMode { NORMAL, SAVING, PAUSED }
-
 class PhoneCameraRecorder(
     private val context: Context,
     private val settings: PhoneCameraSettings,
@@ -62,7 +66,44 @@ class PhoneCameraRecorder(
     var mode = PhoneCamMode.NORMAL
         private set
 
-    private val saving: Boolean get() = mode == PhoneCamMode.SAVING
+    private val saving: Boolean get() = mode == PhoneCamMode.SAVING || mode == PhoneCamMode.COOLING
+
+    /** Cada abertura da câmera tem um número: respostas atrasadas de uma anterior são descartadas. */
+    @Volatile private var generation = 0
+    private var analyzer: ImageReader? = null
+    /** O aparelho não aceitou a segunda imagem (análise de movimento). */
+    private var analysisFailed = false
+    @Volatile private var lastFrameAt = 0L
+
+    /** Religa se a câmera parar de mandar imagem sem avisar erro. */
+    private val stallCheck = object : Runnable {
+        override fun run() {
+            val activeHandler = handler ?: return
+            if (!running.get()) return
+            if (!restartPending && encoder != null &&
+                SystemClock.elapsedRealtime() - lastFrameAt > STALL_MS
+            ) {
+                onStatus("câmera parou de mandar imagem; religando")
+                scheduleRestart(1_000L)
+            }
+            activeHandler.postDelayed(this, 10_000L)
+        }
+    }
+    private val restartTask = Runnable {
+        restartPending = false
+        if (running.get()) openPipeline()
+    }
+
+    /** O app voltou para a tela: se a câmera estava parada, tenta de novo já. */
+    fun kick() {
+        handler?.post {
+            if (running.get() && encoder == null && mode != PhoneCamMode.PAUSED) {
+                handler?.removeCallbacks(restartTask)
+                restartPending = false
+                openPipeline()
+            }
+        }
+    }
 
     /** O aparelho recusou a imagem leve: na falta de energia grava na qualidade normal. */
     @Volatile private var lightFailed = false
@@ -75,30 +116,34 @@ class PhoneCameraRecorder(
         mode = newMode
         lightFailed = false
         val activeHandler = handler ?: return
-        // Cancela um religamento pendente: senão abriria a câmera duas vezes.
-        activeHandler.removeCallbacksAndMessages(null)
-        restartPending = false
         activeHandler.post {
-            if (!running.get()) return@post
-            openPipeline()
+            // Cancela um religamento pendente: senão abriria a câmera duas vezes.
+            activeHandler.removeCallbacks(restartTask)
+            restartPending = false
+            if (running.get()) openPipeline()
         }
     }
 
     @Volatile
     private var audioRunning = false
     private var audioThread: Thread? = null
+    @Volatile private var lastMicRestartAt = -10 * 60_000L
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
         val newThread = HandlerThread("MeuCFTV-PhoneCam").apply { start() }
         thread = newThread
-        handler = Handler(newThread.looper).also { it.post { openPipeline() } }
+        handler = Handler(newThread.looper).also {
+            it.post { openPipeline() }
+            it.postDelayed(stallCheck, 10_000L)
+        }
     }
 
     fun stop() {
         running.set(false)
         val activeHandler = handler ?: return
-        activeHandler.removeCallbacksAndMessages(null)
+        activeHandler.removeCallbacks(restartTask)
+        activeHandler.removeCallbacks(stallCheck)
 
         val done = CountDownLatch(1)
         activeHandler.post {
@@ -107,7 +152,10 @@ class PhoneCameraRecorder(
         }
         runCatching { done.await(4, TimeUnit.SECONDS) }
 
-        thread?.quitSafely()
+        // Espera um pouco: se a câmera ainda estava abrindo, a resposta dela precisa chegar
+        // para ser fechada (senão ficaria presa, com a luz da câmera acesa).
+        val oldThread = thread
+        activeHandler.postDelayed({ oldThread?.quitSafely() }, 3_000L)
         thread = null
         handler = null
         onStatus("parada")
@@ -121,6 +169,8 @@ class PhoneCameraRecorder(
         if (!running.get()) return
         // Nunca abre por cima de uma câmera já aberta (evita prender a câmera).
         closePipeline()
+        val current = generation
+        lastFrameAt = SystemClock.elapsedRealtime()
 
         if (mode == PhoneCamMode.PAUSED) {
             onStatus("pausada: bateria em ${PowerOutage.batteryPct}% na falta de energia (volta com o carregador)")
@@ -141,6 +191,12 @@ class PhoneCameraRecorder(
                 )
             val characteristics = manager.getCameraCharacteristics(cameraId)
             val size = pickSize(characteristics)
+            val motionReader = if (recordClips && cloud.motionSensitivity > 0 && !analysisFailed) {
+                createAnalyzer(characteristics)
+            } else {
+                null
+            }
+            analyzer = motionReader
 
             val segmentWriter = if (recordClips) {
                 SegmentWriter(
@@ -150,9 +206,7 @@ class PhoneCameraRecorder(
                     motionSensitivity = if (saving) cloud.motionSensitivity.coerceAtLeast(2) else cloud.motionSensitivity,
                     orientationHint = settings.rotation,
                     outage = PowerOutage.active,
-                    // Guarda todos os clipes: descartar não poupa bateria (a câmera grava igual)
-                    // e um movimento não detectado faria perder imagem importante.
-                    motionOnly = false,
+                    externalMotion = motionReader != null,
                     onStatus = { onStatus(it.removePrefix("DVR: ")) }
                 )
             } else {
@@ -185,6 +239,7 @@ class PhoneCameraRecorder(
             }
 
             val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            encoder = codec // já guardado: se algo falhar abaixo, closePipeline() o libera
             codec.setCallback(
                 object : MediaCodec.Callback() {
                     override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = Unit
@@ -198,6 +253,7 @@ class PhoneCameraRecorder(
                     }
 
                     override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
+                        if (current != generation) return
                         if (light) lightFailed = true
                         onStatus("erro no codificador (${describe(e)})")
                         scheduleRestart()
@@ -210,7 +266,6 @@ class PhoneCameraRecorder(
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             val surface = codec.createInputSurface()
             codec.start()
-            encoder = codec
             inputSurface = surface
 
             // O microfone vai para o ao vivo sempre que "Gravar o som" está ligado;
@@ -230,12 +285,17 @@ class PhoneCameraRecorder(
                 cameraId,
                 object : CameraDevice.StateCallback() {
                     override fun onOpened(device: CameraDevice) {
+                        if (current != generation || !running.get()) {
+                            runCatching { device.close() }
+                            return
+                        }
                         camera = device
-                        createSession(device, surface, characteristics)
+                        createSession(device, surface, motionReader?.surface, characteristics)
                     }
 
                     override fun onDisconnected(device: CameraDevice) {
                         runCatching { device.close() }
+                        if (current != generation) return
                         camera = null
                         onStatus("câmera ocupada por outro app; tentando de novo")
                         scheduleRestart()
@@ -243,6 +303,7 @@ class PhoneCameraRecorder(
 
                     override fun onError(device: CameraDevice, error: Int) {
                         runCatching { device.close() }
+                        if (current != generation) return
                         camera = null
                         onStatus("erro ao abrir a câmera ($error); tentando de novo")
                         scheduleRestart()
@@ -253,6 +314,7 @@ class PhoneCameraRecorder(
 
             onStatus("abrindo câmera ${size.width}x${size.height}")
         } catch (error: SecurityException) {
+            closePipeline()
             onStatus("o Android bloqueou a câmera; abra o MeuCFTV para liberar")
         } catch (error: Exception) {
             if (light) lightFailed = true
@@ -265,14 +327,16 @@ class PhoneCameraRecorder(
     private fun createSession(
         device: CameraDevice,
         surface: Surface,
+        analysis: Surface?,
         characteristics: CameraCharacteristics
     ) {
+        val current = generation
         try {
             device.createCaptureSession(
-                listOf(surface),
+                listOfNotNull(surface, analysis),
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(captureSession: CameraCaptureSession) {
-                        if (!running.get()) {
+                        if (!running.get() || current != generation) {
                             runCatching { captureSession.close() }
                             return
                         }
@@ -280,6 +344,7 @@ class PhoneCameraRecorder(
                         try {
                             val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
                             builder.addTarget(surface)
+                            if (analysis != null) builder.addTarget(analysis)
                             builder.set(
                                 CaptureRequest.CONTROL_MODE,
                                 CameraMetadata.CONTROL_MODE_AUTO
@@ -290,33 +355,68 @@ class PhoneCameraRecorder(
                             }
                             captureSession.setRepeatingRequest(builder.build(), null, handler)
                             onStatus(
-                                if (light) "⚡ falta de energia: gravando leve (480p, 10 quadros/s)"
+                                if (mode == PhoneCamMode.COOLING) "celular quente: gravando leve (480p) até esfriar"
+                                else if (light) "⚡ falta de energia: gravando leve (480p, 10 quadros/s)"
                                 else if (saving) "⚡ falta de energia: gravando"
                                 else if (recordClips) "gravando e transmitindo ao vivo"
                                 else "transmitindo ao vivo (sem gravar: nuvem não configurada)"
                             )
                         } catch (error: Exception) {
-                            if (light) lightFailed = true
+                            if (analysis != null) analysisFailed = true else if (light) lightFailed = true
                             onStatus("falha ao iniciar captura (${describe(error)})")
                             scheduleRestart()
                         }
                     }
 
                     override fun onConfigureFailed(captureSession: CameraCaptureSession) {
-                        if (light) lightFailed = true
+                        if (current != generation) return
+                        // Primeiro abre mão da análise de movimento; depois, da imagem leve.
+                        val hadAnalysis = analysis != null
+                        if (hadAnalysis) analysisFailed = true else if (light) lightFailed = true
                         onStatus("falha ao configurar a câmera; tentando de novo")
-                        scheduleRestart()
+                        scheduleRestart(if (hadAnalysis) 1_000L else RESTART_MS)
                     }
                 },
                 handler
             )
         } catch (error: Exception) {
+            if (analysis != null) analysisFailed = true
             onStatus("falha ao configurar a câmera (${describe(error)})")
             scheduleRestart()
         }
     }
 
+    /** Cópia pequena da imagem, só para ver movimento (cerca de 5 vezes por segundo). */
+    private fun createAnalyzer(characteristics: CameraCharacteristics): ImageReader? = runCatching {
+        val size = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(ImageFormat.YUV_420_888)
+            ?.filter { it.width in 160..720 && it.height in 120..720 }
+            ?.minByOrNull { it.width * it.height }
+            ?: return@runCatching null
+        val detector = LumaMotionDetector(cloud.motionSensitivity)
+        val cells = IntArray(LumaMotionDetector.COLUMNS * LumaMotionDetector.ROWS)
+        var lastAt = 0L
+        ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2).apply {
+            setOnImageAvailableListener({ reader ->
+                runCatching {
+                    reader.acquireLatestImage()?.use { image ->
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastAt < 200L) return@use
+                        lastAt = now
+                        val plane = image.planes[0]
+                        LumaMotionDetector.sample(
+                            plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride, cells
+                        )
+                        if (detector.onFrame(cells)) writer?.noteMotion()
+                    }
+                }
+            }, handler)
+        }
+    }.getOrNull()
+
     private fun handleEncoded(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+        if (codec !== encoder) return // sobra de uma captura anterior
+        lastFrameAt = SystemClock.elapsedRealtime()
         try {
             val buffer = codec.getOutputBuffer(index)
             val activeWriter = writer
@@ -422,7 +522,11 @@ class PhoneCameraRecorder(
             record.startRecording()
             while (audioRunning) {
                 val read = record.read(pcm, 0, pcm.size)
-                if (read <= 0) continue
+                if (read < 0) throw IllegalStateException("leitura do microfone falhou ($read)")
+                if (read == 0) {
+                    Thread.sleep(10)
+                    continue
+                }
 
                 val inputIndex = aac.dequeueInputBuffer(10_000L)
                 if (inputIndex >= 0) {
@@ -458,6 +562,12 @@ class PhoneCameraRecorder(
         } catch (error: Exception) {
             micStatus = "parou (${error.message ?: "?"})"
             onStatus("microfone parou (${error.message ?: "?"})")
+            // Tenta recuperar o microfone (no máximo a cada 10 minutos).
+            val now = SystemClock.elapsedRealtime()
+            if (audioRunning && now - lastMicRestartAt > 10 * 60_000L) {
+                lastMicRestartAt = now
+                handler?.post { scheduleRestart(1_000L) }
+            }
         } finally {
             PhoneLiveServer.clearAudio()
             runCatching { record.stop() }
@@ -470,6 +580,7 @@ class PhoneCameraRecorder(
     // ---------- Ciclo de vida ----------
 
     private fun closePipeline() {
+        generation++
         audioRunning = false
         runCatching { audioThread?.join(1_500) }
         audioThread = null
@@ -483,6 +594,8 @@ class PhoneCameraRecorder(
         encoder = null
         runCatching { inputSurface?.release() }
         inputSurface = null
+        runCatching { analyzer?.close() }
+        analyzer = null
         runCatching { writer?.close() }
         writer = null
     }
@@ -491,18 +604,12 @@ class PhoneCameraRecorder(
         error.message?.takeIf { it.isNotBlank() }?.let { "${error.javaClass.simpleName}: $it" }
             ?: error.javaClass.simpleName
 
-    private fun scheduleRestart() {
+    private fun scheduleRestart(delayMs: Long = RESTART_MS) {
         val activeHandler = handler ?: return
         if (!running.get() || restartPending) return
         restartPending = true
-        activeHandler.post { closePipeline() }
-        activeHandler.postDelayed(
-            {
-                restartPending = false
-                if (running.get()) openPipeline()
-            },
-            10_000L
-        )
+        activeHandler.post { if (restartPending) closePipeline() }
+        activeHandler.postDelayed(restartTask, delayMs)
     }
 
     private fun pickCamera(manager: CameraManager): String? {
@@ -553,6 +660,8 @@ class PhoneCameraRecorder(
 
         private const val FPS = 15
         private const val SAVING_FPS = 10
+        private const val RESTART_MS = 10_000L
+        private const val STALL_MS = 20_000L
         private const val AUDIO_RATE = 16_000
 
         /** Separa SPS e PPS do buffer de configuração do codificador. */

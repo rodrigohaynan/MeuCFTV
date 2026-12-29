@@ -21,7 +21,7 @@ import java.util.Locale
 /**
  * Modo falta de energia: carregador desligado E Wi‑Fi sem internet ao mesmo tempo.
  *
- * Enquanto durar: a câmera do celular grava leve (480p, 10 quadros/s, só movimento),
+ * Enquanto durar: a câmera do celular grava leve (480p, 10 quadros/s),
  * o acesso remoto pausa e, se houver chip com dados, os clipes sobem pelo 4G.
  * Com pouca bateria a gravação pausa para o celular não desligar e conseguir
  * enviar tudo quando a energia voltar.
@@ -98,12 +98,27 @@ object PowerOutage {
             as HttpURLConnection
     }
 
-    /** Pelo 4G sobem só os clipes com movimento; o resto espera o Wi‑Fi. */
-    fun onlyMotionUploads(): Boolean = active && !wifiInternet
+    /**
+     * A internet que o Android está usando agora é a do chip? Acontece também COM energia,
+     * quando o Wi‑Fi de casa cai: sem conferir isso, o envio gastaria vários GB do plano por dia.
+     */
+    fun onMobileData(context: Context): Boolean = runCatching {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }.getOrDefault(false)
 
-    /** Pode enviar clipes agora? (com o 4G desligado, a fila espera a energia voltar) */
-    fun uploadAllowed(context: Context): Boolean =
-        !active || wifiInternet || (settings(context).use4g && cellNetwork != null && cellValidated)
+    /** Pelo 4G sobem só os clipes com movimento; o resto espera o Wi‑Fi. */
+    fun onlyMotionUploads(context: Context): Boolean =
+        if (active) !wifiInternet else onMobileData(context)
+
+    /** Pode enviar clipes agora? (com o 4G desligado, a fila espera o Wi‑Fi voltar) */
+    fun uploadAllowed(context: Context): Boolean = when {
+        !active -> !onMobileData(context) || settings(context).use4g
+        wifiInternet -> true
+        else -> settings(context).use4g && cellNetwork != null && cellValidated
+    }
 
     // ---------- Monitor (roda junto com o Hub) ----------
 

@@ -113,6 +113,24 @@ fun RemoteAccessCard(hubEnabled: Boolean) {
                 if (testResult.isNotBlank()) {
                     Text(testResult, style = MaterialTheme.typography.bodyMedium)
                 }
+                var alerts by remember { mutableStateOf(HubAliveMonitor.isEnabled(context)) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Avisar se o Hub ficar fora do ar (confere a cada 30 min)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = alerts,
+                        onCheckedChange = {
+                            alerts = it
+                            HubAliveMonitor.setEnabled(context, it)
+                        }
+                    )
+                }
                 Text(
                     "Para testar como se estivesse na rua: desligue o Wi‑Fi deste celular e toque em Testar.",
                     style = MaterialTheme.typography.bodySmall

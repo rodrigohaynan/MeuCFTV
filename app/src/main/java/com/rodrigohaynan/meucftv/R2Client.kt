@@ -48,7 +48,7 @@ class R2Client(config: CloudConfig) {
         connection.setFixedLengthStreamingMode(file.length())
         connection.outputStream.use { output ->
             FileInputStream(file).use { input ->
-                input.copyTo(output, 64 * 1024)
+                StallGuard.copy(connection, input, output)
             }
         }
 

@@ -132,7 +132,7 @@ class DriveClipStore(private val context: Context) : ClipStore {
                 connection.setRequestProperty("Content-Type", "video/mp4")
                 connection.setFixedLengthStreamingMode(file.length())
                 connection.outputStream.use { output ->
-                    FileInputStream(file).use { it.copyTo(output, 64 * 1024) }
+                    FileInputStream(file).use { StallGuard.copy(connection, it, output) }
                 }
                 val code = connection.responseCode
                 val body = readBody(connection)
@@ -191,7 +191,7 @@ class DriveClipStore(private val context: Context) : ClipStore {
             )
         }
 
-        var total = clips.sumOf { it.third }
+        val total = clips.sumOf { it.third }
 
         // Também respeita o espaço livre real do Drive (dividido com Gmail e Fotos).
         var limit = limitBytes
@@ -207,17 +207,15 @@ class DriveClipStore(private val context: Context) : ClipStore {
             }
         }
 
-        if (total <= limit) return 0
-
-        val target = (limit * 0.95).toLong()
         var removed = 0
-        for ((id, _, size) in clips.sortedBy { it.second }) {
-            if (total <= target) break
-            val response = call("DELETE", "$API/files/$id", allowError = true)
-            if (response.code in 200..299 || response.code == 404) {
-                total -= size
-                removed++
-            }
+        val old = ClipRetention.toDelete(
+            clips.map { ClipRetention.Item(it.first, it.second, it.third) },
+            limit,
+            System.currentTimeMillis()
+        )
+        for (clip in old) {
+            val response = call("DELETE", "$API/files/${clip.id}", allowError = true)
+            if (response.code in 200..299 || response.code == 404) removed++
         }
         return removed
     }
@@ -432,6 +430,9 @@ class DriveClipStore(private val context: Context) : ClipStore {
         private val folderCache = ConcurrentHashMap<String, String>()
         private val fileCache = ConcurrentHashMap<String, String>()
 
-        fun clearCache() = folderCache.clear()
+        fun clearCache() {
+            folderCache.clear()
+            fileCache.clear()
+        }
     }
 }

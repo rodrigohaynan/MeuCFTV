@@ -21,10 +21,18 @@ object HubInfo {
         val password: String,
         val addresses: List<HubAddress>,
         /** Pasta das gravações da câmera do Hub na nuvem. */
-        val slug: String = ""
+        val slug: String = "",
+        /** Câmeras que mudaram de IP na casa: IP antigo -> IP novo. */
+        val moved: Map<String, String> = emptyMap()
     )
 
-    fun toJson(name: String, password: String, addresses: List<HubAddress>, slug: String = ""): String =
+    fun toJson(
+        name: String,
+        password: String,
+        addresses: List<HubAddress>,
+        slug: String = "",
+        moved: Map<String, String> = emptyMap()
+    ): String =
         org.json.JSONObject()
             .put("name", name)
             .put("slug", slug)
@@ -45,6 +53,7 @@ object HubInfo {
                     }
                 }
             )
+            .put("moved", org.json.JSONObject(moved))
             .put("updated", System.currentTimeMillis())
             .toString()
 
@@ -64,7 +73,10 @@ object HubInfo {
             name = json.optString("name").ifBlank { "Celular" },
             password = json.optString("password"),
             addresses = addresses,
-            slug = json.optString("slug").ifBlank { cameraSlug(json.optString("name").ifBlank { "Celular" }) }
+            slug = json.optString("slug").ifBlank { cameraSlug(json.optString("name").ifBlank { "Celular" }) },
+            moved = json.optJSONObject("moved")?.let { map ->
+                map.keys().asSequence().associateWith { map.optString(it) }
+            }.orEmpty()
         )
     }.getOrNull()
 }
@@ -81,6 +93,9 @@ object PhoneLiveServer {
     const val USER = "admin"
 
     private const val MAX_PAYLOAD = 1_400
+    private const val MAX_CLIENTS = 12
+
+    private val guard = LoginGuard()
 
     @Volatile private var server: ServerSocket? = null
     @Volatile private var password = ""
@@ -172,7 +187,15 @@ object PhoneLiveServer {
     private fun acceptLoop(socket: ServerSocket) {
         while (!socket.isClosed) {
             val connection = runCatching { socket.accept() }.getOrNull() ?: break
-            val client = Client(connection)
+            val peer = connection.inetAddress
+            // Só a rede de casa (e o túnel, que chega por 127.0.0.1). Direto da internet, não.
+            if (!NetRules.isLocalPeer(peer) || guard.isBlocked(peer.hostAddress.orEmpty()) ||
+                clients.size >= MAX_CLIENTS
+            ) {
+                runCatching { connection.close() }
+                continue
+            }
+            val client = runCatching { Client(connection) }.getOrNull() ?: continue
             clients += client
             Thread({ client.handle() }, "MeuCFTV-LiveClient").apply {
                 isDaemon = true
@@ -182,6 +205,7 @@ object PhoneLiveServer {
     }
 
     private class Client(private val socket: Socket) {
+        private val peer = socket.inetAddress?.hostAddress.orEmpty()
         @Volatile var playing = false
         @Volatile private var closed = false
 
@@ -198,7 +222,9 @@ object PhoneLiveServer {
         fun handle() {
             try {
                 socket.tcpNoDelay = true
-                socket.soTimeout = 0
+                socket.keepAlive = true
+                // Quem conecta e não pede o vídeo é desconectado; depois do PLAY não há limite.
+                socket.soTimeout = 30_000
                 val input = BufferedInputStream(socket.getInputStream())
                 Thread({ sendLoop() }, "MeuCFTV-LiveSend").apply {
                     isDaemon = true
@@ -245,11 +271,19 @@ object PhoneLiveServer {
             }
             val cseq = headers["cseq"] ?: "0"
             val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+            if (contentLength > 64 * 1024) {
+                close()
+                return
+            }
             if (contentLength > 0) skip(input, contentLength)
 
             val nameHeader = "X-MeuCFTV-Name: ${cameraName.replace("\r", "").replace("\n", "")}"
 
-            if (!authorized(headers["authorization"])) {
+            val login = headers["authorization"]
+            if (!authorized(login)) {
+                // O primeiro pedido vem sempre sem senha; só conta como erro senha errada.
+                // (pelo túnel todos chegam por 127.0.0.1: travar um travaria todos).
+                if (login != null && socket.inetAddress?.isLoopbackAddress != true) guard.failed(peer)
                 reply(
                     cseq,
                     "401 Unauthorized",
@@ -257,6 +291,8 @@ object PhoneLiveServer {
                 )
                 return
             }
+
+            if (login != null) guard.succeeded(peer)
 
             when (method) {
                 "OPTIONS" -> reply(
@@ -314,6 +350,7 @@ object PhoneLiveServer {
                         "200 OK",
                         listOf("Session: $sessionId", "Range: npt=0.000-")
                     )
+                    socket.soTimeout = 0
                     waitingKey = true
                     playing = true
                 }
@@ -334,7 +371,10 @@ object PhoneLiveServer {
             val decoded = runCatching {
                 String(Base64.decode(header.substring(6).trim(), Base64.DEFAULT), Charsets.UTF_8)
             }.getOrNull() ?: return false
-            return decoded.substringAfter(':') == expected
+            return java.security.MessageDigest.isEqual(
+                decoded.substringAfter(':').toByteArray(Charsets.UTF_8),
+                expected.toByteArray(Charsets.UTF_8)
+            )
         }
 
         private fun reply(cseq: String, status: String, headers: List<String>, body: String? = null) {

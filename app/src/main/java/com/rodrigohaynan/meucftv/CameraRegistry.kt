@@ -54,7 +54,7 @@ class CameraRegistry(private val context: Context) {
     }
 
     /** Inclui ou atualiza. Garante nomes únicos (o nome vira a pasta na nuvem). */
-    fun upsert(camera: SavedCamera): SavedCamera {
+    fun upsert(camera: SavedCamera): SavedCamera = synchronized(LOCK) {
         val cameras = list().toMutableList()
         val others = cameras.filter { it.id != camera.id }
 
@@ -77,10 +77,10 @@ class CameraRegistry(private val context: Context) {
         }
         // Conta logada: a câmera vai para a conta (e aparece nos outros celulares).
         AccountSync.pushLater(context, fixed)
-        return fixed
+        fixed
     }
 
-    fun remove(id: String) {
+    fun remove(id: String): Unit = synchronized(LOCK) {
         val cameras = list().filter { it.id != id }
         write(cameras)
         AccountSync.deleteLater(context, id)
@@ -109,10 +109,28 @@ class CameraRegistry(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    /** Muda só alguns campos de uma câmera que ainda existe (usado pelo Hub em segundo plano). */
+    fun update(id: String, change: (CameraConfig) -> CameraConfig): SavedCamera? = synchronized(LOCK) {
+        val camera = list().firstOrNull { it.id == id } ?: return null
+        return upsert(camera.copy(config = change(camera.config)))
+    }
+
+    /** Senhas guardadas que o Android não conseguiu abrir agora (id -> texto cifrado). */
+    private fun unreadablePasswords(): Map<String, String> = runCatching {
+        val array = JSONArray(prefs.getString(KEY_LIST, null) ?: return emptyMap())
+        (0 until array.length()).map { array.getJSONObject(it) }
+            .associate { it.getString("id") to it.optString("password") }
+            .filter { it.value.isNotBlank() && cipher.decrypt(it.value).isEmpty() }
+    }.getOrDefault(emptyMap())
+
     private fun write(cameras: List<SavedCamera>) {
+        // Se uma senha não pôde ser lida agora, mantém a guardada em vez de gravar vazio por cima.
+        val unreadable = if (cameras.any { it.config.password.isEmpty() }) unreadablePasswords() else emptyMap()
         val array = JSONArray()
         cameras.forEach { camera ->
-            array.put(toJson(camera).put("password", cipher.encrypt(camera.config.password)))
+            val password = camera.config.password
+            val stored = if (password.isEmpty()) unreadable[camera.id].orEmpty() else cipher.encrypt(password)
+            array.put(toJson(camera).put("password", stored))
         }
         prefs.edit().putString(KEY_LIST, array.toString()).apply()
     }
@@ -144,6 +162,7 @@ class CameraRegistry(private val context: Context) {
                 .put("publicOnvifPort", c.publicOnvifPort)
                 .put("publicIp", c.publicIp)
                 .put("publicIpAt", c.publicIpAt)
+                .put("deviceId", c.deviceId)
         }
 
         fun fromJson(json: JSONObject, password: String): SavedCamera =
@@ -175,9 +194,12 @@ class CameraRegistry(private val context: Context) {
                     publicRtspPort = json.optInt("publicRtspPort", 0),
                     publicOnvifPort = json.optInt("publicOnvifPort", 0),
                     publicIp = json.optString("publicIp", ""),
-                    publicIpAt = json.optLong("publicIpAt", 0L)
+                    publicIpAt = json.optLong("publicIpAt", 0L),
+                    deviceId = json.optString("deviceId", "")
                 )
             )
+
+        private val LOCK = Any()
 
         private const val KEY_LIST = "cameras"
         private const val KEY_SELECTED = "selected_id"
@@ -204,7 +226,7 @@ class PhoneCameraStore(context: Context) {
     fun load(): PhoneCameraSettings {
         var livePassword = prefs.getString("live_password", null)
         if (livePassword.isNullOrBlank()) {
-            livePassword = (100_000 + kotlin.random.Random.nextInt(900_000)).toString()
+            livePassword = (10_000_000 + java.security.SecureRandom().nextInt(90_000_000)).toString()
             prefs.edit().putString("live_password", livePassword).apply()
         }
         return loadWith(livePassword)

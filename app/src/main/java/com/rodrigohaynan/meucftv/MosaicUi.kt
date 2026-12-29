@@ -224,7 +224,13 @@ private fun MosaicLiveTile(
     val tilePath = if (subStream != null && !useMain && !audioOn) subStream else config.mainStreamPath
 
     val context = LocalContext.current
-    key(config.host, config.rtspPort, tilePath, config.password, audioOn) {
+    var attempt by remember(config.host) { mutableStateOf(0) }
+    val retry = remember(config.host, config.password) { RetryState() }
+    val visible = rememberAppVisible(onReturn = {
+        retry.failures = 0
+        attempt += 1
+    })
+    key(config.host, config.rtspPort, tilePath, config.password, audioOn, attempt) {
         var view by remember { mutableStateOf<RtspSurfaceView?>(null) }
         // Em casa direto; fora de casa pelo acesso remoto.
         var routed by remember { mutableStateOf<CameraConfig?>(null) }
@@ -233,6 +239,14 @@ private fun MosaicLiveTile(
         }
         var live by remember { mutableStateOf(false) }
         var state by remember { mutableStateOf("Conectando...") }
+        var failed by remember { mutableStateOf(false) }
+
+        // Caiu: tenta de novo sozinho, refazendo o caminho (casa ou acesso remoto).
+        LaunchedEffect(failed) {
+            if (!failed) return@LaunchedEffect
+            delay(retry.nextDelayMs(minimum = 5_000L))
+            attempt += 1
+        }
 
         fun start(target: RtspSurfaceView) {
             runCatching { target.stop() }
@@ -260,12 +274,16 @@ private fun MosaicLiveTile(
                             useMain = true
                         } else {
                             state = friendlyRtspError(message, routed ?: config)
+                            failed = true
                         }
                     }
                 }
 
                 override fun onRtspFirstFrameRendered() {
-                    target.post { live = true }
+                    target.post {
+                        live = true
+                        retry.failures = 0
+                    }
                 }
 
                 override fun onRtspFrameSizeChanged(width: Int, height: Int) = Unit
@@ -288,7 +306,9 @@ private fun MosaicLiveTile(
         }
 
         DisposableEffect(Unit) {
+            visible.onHidden = { runCatching { view?.stop() } }
             onDispose {
+                visible.onHidden = null
                 runCatching { view?.stop() }
             }
         }
@@ -307,6 +327,7 @@ private fun MosaicLiveTile(
                     factory = { ctx ->
                         RtspSurfaceView(ctx).also { rtspView ->
                             view = rtspView
+                            rtspView.keepScreenOn = !HubPreferences(ctx).isEnabled()
                             start(rtspView)
                         }
                     }
@@ -344,7 +365,10 @@ private fun MosaicLiveTile(
                                 .padding(top = 4.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Color.White.copy(alpha = 0.18f))
-                                .clickable { view?.let { start(it) } }
+                                .clickable {
+                                    retry.failures = 0
+                                    attempt += 1
+                                }
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }

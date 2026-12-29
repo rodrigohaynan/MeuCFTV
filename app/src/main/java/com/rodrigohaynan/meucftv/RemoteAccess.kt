@@ -134,14 +134,23 @@ internal object Rtc {
     }
 
     /** Só endereços da rede de casa (e do próprio Hub) podem ser abertos pelo túnel. */
-    fun isPrivate(host: String): Boolean {
-        val parts = host.split('.').mapNotNull { it.toIntOrNull() }
-        if (parts.size != 4 || parts.any { it !in 0..255 }) return false
-        return parts[0] == 10 ||
-            parts[0] == 127 ||
-            (parts[0] == 192 && parts[1] == 168) ||
-            (parts[0] == 172 && parts[1] in 16..31) ||
-            (parts[0] == 100 && parts[1] in 64..127)
+    fun isPrivate(host: String): Boolean = NetRules.isPrivate(host)
+
+    private val retired = ConcurrentHashMap.newKeySet<PeerConnection>()
+
+    /** Fecha e libera a memória da conexão, uma única vez e sem travar quem chamou. */
+    fun retire(peer: PeerConnection) {
+        if (!retired.add(peer)) return
+        Thread({
+            runCatching { peer.close() }
+            // Os canais dela são liberados em ~3 s; só depois a conexão em si.
+            runCatching { Thread.sleep(10_000) }
+            runCatching { peer.dispose() }
+            retired.remove(peer)
+        }, "MeuCFTV-FimPeer").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     fun deviceId(context: Context): String {
@@ -181,6 +190,7 @@ internal class ChannelPipe(private val channel: DataChannel) {
     private val incoming = LinkedBlockingQueue<ByteArray>()
     private val closed = AtomicBoolean(false)
     private val opened = CountDownLatch(1)
+    private val queuedBytes = java.util.concurrent.atomic.AtomicLong()
 
     @Volatile private var socket: Socket? = null
 
@@ -199,7 +209,12 @@ internal class ChannelPipe(private val channel: DataChannel) {
             override fun onMessage(buffer: DataChannel.Buffer) {
                 val data = ByteArray(buffer.data.remaining())
                 buffer.data.get(data)
-                incoming.offer(data)
+                // Destino parado: desiste em vez de encher a memória do celular.
+                if (queuedBytes.addAndGet(data.size.toLong()) > MAX_QUEUED) {
+                    close()
+                } else {
+                    incoming.offer(data)
+                }
             }
         })
         if (channel.state() == DataChannel.State.OPEN) opened.countDown()
@@ -247,6 +262,7 @@ internal class ChannelPipe(private val channel: DataChannel) {
             while (!closed.get()) {
                 val data = incoming.poll(1, TimeUnit.SECONDS) ?: continue
                 output.write(data)
+                queuedBytes.addAndGet(-data.size.toLong())
                 if (incoming.isEmpty()) output.flush()
             }
         } catch (_: Exception) {
@@ -271,6 +287,7 @@ internal class ChannelPipe(private val channel: DataChannel) {
     companion object {
         private const val CHUNK = 16 * 1024
         private const val MAX_BUFFERED = 1_000_000L
+        private const val MAX_QUEUED = 16_000_000L
     }
 }
 
@@ -398,19 +415,47 @@ object RemoteAccess {
             }
         }
 
-    @Synchronized
-    internal fun ensurePeer(context: Context): PeerConnection {
-        val current = peer
-        if (current != null && peerState in setOf(
-                PeerConnection.IceConnectionState.CONNECTED,
-                PeerConnection.IceConnectionState.COMPLETED
-            )
-        ) {
-            return current
+    /** Última tentativa que falhou, para os outros quadros do mosaico não repetirem a espera. */
+    private var failedAt = 0L
+    private var failedReason = ""
+    @Volatile private var attemptToken = Any()
+
+    private fun connectedPeer(): PeerConnection? =
+        peer?.takeIf {
+            peerState == PeerConnection.IceConnectionState.CONNECTED ||
+                peerState == PeerConnection.IceConnectionState.COMPLETED
         }
-        runCatching { current?.close() }
+
+    internal fun ensurePeer(context: Context): PeerConnection {
+        val askedAt = android.os.SystemClock.elapsedRealtime()
+        synchronized(this) {
+            connectedPeer()?.let { return it }
+            // Oscilação rápida da rede: a conexão costuma voltar sozinha em segundos.
+            val until = askedAt + 5_000L
+            while (peer != null && peerState == PeerConnection.IceConnectionState.DISCONNECTED &&
+                android.os.SystemClock.elapsedRealtime() < until
+            ) {
+                Thread.sleep(200)
+                connectedPeer()?.let { return it }
+            }
+            // Outra câmera acabou de tentar (enquanto esta esperava) e não deu.
+            if (failedAt > askedAt) throw IOException(failedReason)
+            try {
+                return connectPeer(context)
+            } catch (error: Exception) {
+                failedAt = android.os.SystemClock.elapsedRealtime()
+                failedReason = error.message ?: error.javaClass.simpleName
+                throw error
+            }
+        }
+    }
+
+    private fun connectPeer(context: Context): PeerConnection {
+        peer?.let { Rtc.retire(it) }
         peer = null
         peerState = null
+        val token = Any()
+        attemptToken = token
 
         val cloud = CloudStore(context).load()
         if (!cloud.isConfigured) throw IOException("nuvem não configurada neste celular")
@@ -419,6 +464,7 @@ object RemoteAccess {
         val connected = CountDownLatch(1)
         val observer = object : PeerObserver() {
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+                if (attemptToken !== token) return // aviso atrasado de uma conexão antiga
                 peerState = state
                 when (state) {
                     PeerConnection.IceConnectionState.CONNECTED,
@@ -459,21 +505,28 @@ object RemoteAccess {
             Rtc.waitGathering(created)
 
             val id = UUID.randomUUID().toString()
-            store.putText(
-                Rtc.OFFER_FILE,
-                JSONObject()
-                    .put("id", id)
-                    .put("from", Rtc.deviceId(context))
-                    .put("time", System.currentTimeMillis())
-                    .put("sdp", created.localDescription.description)
-                    .toString()
-            )
+            val invitation = JSONObject()
+                .put("id", id)
+                .put("from", Rtc.deviceId(context))
+                .put("time", System.currentTimeMillis())
+                .put("sdp", created.localDescription.description)
+                .toString()
+            store.putText(Rtc.OFFER_FILE, invitation)
 
             status = "Chamando o celular Hub..."
             var answer: JSONObject? = null
             val deadline = System.currentTimeMillis() + 30_000
+            var checkAt = System.currentTimeMillis() + 9_000
             while (answer == null && System.currentTimeMillis() < deadline) {
                 Thread.sleep(1_000)
+                if (System.currentTimeMillis() > checkAt) {
+                    checkAt += 9_000
+                    // Dois celulares chamando juntos: se o convite do outro ficou no lugar, manda de novo.
+                    runCatching {
+                        val there = store.getText(Rtc.OFFER_FILE)?.let { JSONObject(it).optString("id") }
+                        if (there != id) store.putText(Rtc.OFFER_FILE, invitation)
+                    }
+                }
                 answer = runCatching { store.getText(Rtc.ANSWER_FILE) }.getOrNull()
                     ?.let { runCatching { JSONObject(it) }.getOrNull() }
                     ?.takeIf { it.optString("id") == id }
@@ -502,7 +555,7 @@ object RemoteAccess {
             peer = created
             return created
         } catch (error: Exception) {
-            runCatching { created.close() }
+            Rtc.retire(created)
             status = "Falhou: ${error.message ?: error.javaClass.simpleName}"
             throw error
         }
@@ -562,6 +615,11 @@ object RemoteAccessHost {
     private fun connectTarget(host: String, port: Int): Socket {
         val own = runCatching { HubNetworkInfo.addresses().map { it.address }.toSet() }.getOrDefault(emptySet())
         val livePort = port == PhoneLiveServer.PORT && PhoneLiveServer.isRunning
+        // A câmera mudou de IP na casa e o celular de fora ainda tem o antigo.
+        val moved = appContext?.let { CameraMoves.resolve(it, host) }
+        if (moved != null) {
+            return Socket().apply { connect(InetSocketAddress(moved, port), 4_000) }
+        }
         if (livePort && (host in own || host == "127.0.0.1")) {
             return Socket().apply { connect(InetSocketAddress("127.0.0.1", port), 3_000) }
         }
@@ -577,13 +635,18 @@ object RemoteAccessHost {
         private set
 
     private val running = AtomicBoolean(false)
+    /** Muda a cada liga/desliga: a thread antiga percebe e sai, mesmo presa na rede. */
+    private val generation = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile private var appContext: Context? = null
     @Volatile private var worker: Thread? = null
     private val peers = CopyOnWriteArrayList<PeerConnection>()
 
     fun start(context: Context, hubName: () -> String) {
         if (!running.compareAndSet(false, true)) return
         val app = context.applicationContext
-        worker = Thread({ loop(app, hubName) }, "MeuCFTV-AcessoRemoto").apply {
+        appContext = app
+        val turn = generation.incrementAndGet()
+        worker = Thread({ loop(app, turn, hubName) }, "MeuCFTV-AcessoRemoto").apply {
             isDaemon = true
             start()
         }
@@ -591,14 +654,15 @@ object RemoteAccessHost {
 
     fun stop() {
         running.set(false)
+        generation.incrementAndGet()
         runCatching { worker?.interrupt() }
         worker = null
-        peers.forEach { runCatching { it.close() } }
+        peers.forEach { Rtc.retire(it) }
         peers.clear()
         status = "Desligado"
     }
 
-    private fun loop(context: Context, hubName: () -> String) {
+    private fun loop(context: Context, turn: Int, hubName: () -> String) {
         var lastId = ""
         var lastAlive = 0L
         var storeKey = ""
@@ -606,7 +670,7 @@ object RemoteAccessHost {
         val me = Rtc.deviceId(context)
         status = "Aguardando conexões de fora de casa"
 
-        while (running.get()) {
+        while (running.get() && generation.get() == turn) {
             try {
                 if (!Rtc.isEnabled(context)) {
                     status = "Desligado nas configurações"
@@ -677,7 +741,7 @@ object RemoteAccessHost {
                     PeerConnection.IceConnectionState.CLOSED -> {
                         self?.let { peer ->
                             peers.remove(peer)
-                            Thread({ runCatching { peer.close() } }, "MeuCFTV-FimPeer").start()
+                            Rtc.retire(peer)
                         }
                         status = "Aguardando conexões de fora de casa"
                     }
@@ -693,7 +757,12 @@ object RemoteAccessHost {
                 val host = parts.getOrNull(0).orEmpty()
                 val port = parts.getOrNull(1)?.toIntOrNull() ?: -1
                 val pipe = ChannelPipe(channel)
-                if (!Rtc.isPrivate(host) || port !in 1..65535) {
+                val cameras = runCatching {
+                    CameraRegistry(context).list()
+                        .flatMap { listOf(it.config.host to it.config.rtspPort, it.config.host to it.config.onvifPort) }
+                        .toSet()
+                }.getOrDefault(emptySet())
+                if (!NetRules.tunnelAllowed(host, port, cameras, PhoneLiveServer.PORT)) {
                     pipe.close()
                     return
                 }
@@ -728,12 +797,11 @@ object RemoteAccessHost {
             )
             peers += peer
             while (peers.size > MAX_PEERS) {
-                val oldest = peers.removeAt(0)
-                runCatching { oldest.close() }
+                Rtc.retire(peers.removeAt(0))
             }
             status = "Respondeu a um celular; conectando..."
         } catch (error: Exception) {
-            runCatching { peer.close() }
+            Rtc.retire(peer)
             status = "Falha ao responder: ${error.message ?: error.javaClass.simpleName}"
         }
     }

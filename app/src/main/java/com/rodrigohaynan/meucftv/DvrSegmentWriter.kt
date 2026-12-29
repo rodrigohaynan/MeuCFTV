@@ -78,8 +78,8 @@ internal class SegmentWriter(
     private val orientationHint: Int = 0,
     /** Falta de energia: marca os clipes com "_queda". */
     private val outage: Boolean = false,
-    /** Falta de energia: guarda só os clipes com movimento (economiza bateria, espaço e 4G). */
-    private val motionOnly: Boolean = false,
+    /** O movimento vem de fora ([noteMotion]), pela análise da imagem. */
+    private val externalMotion: Boolean = false,
     private val onStatus: (String) -> Unit
 ) {
     var framesWritten = 0L
@@ -275,6 +275,12 @@ internal class SegmentWriter(
         }
     }
 
+    /** A análise da imagem viu movimento agora: marca o clipe atual. */
+    @Synchronized
+    fun noteMotion() {
+        if (muxer != null) motionFramesInSegment = MotionDetector.FRAMES_FOR_MOTION_CLIP
+    }
+
     @Synchronized
     fun close() {
         runCatching { flushFrame() }
@@ -355,7 +361,7 @@ internal class SegmentWriter(
             activeMuxer.writeSampleData(track, ByteBuffer.wrap(sample), info)
             samplesInSegment++
             framesWritten++
-            if (!key && motion.onPFrame(sample.size)) {
+            if (!key && !externalMotion && motion.onPFrame(sample.size)) {
                 motionFramesInSegment++
             }
         } catch (error: Exception) {
@@ -376,6 +382,29 @@ internal class SegmentWriter(
         val part = File(outbox, "$name.part")
 
         val newMuxer = MediaMuxer(part.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        try {
+            startMuxer(newMuxer, fmt)
+        } catch (error: Exception) {
+            // Sem isto, um erro aqui (ex.: celular sem espaço) deixava arquivo e muxer abertos.
+            runCatching { newMuxer.release() }
+            runCatching { part.delete() }
+            throw error
+        }
+
+        muxer = newMuxer
+        segmentFormatKey = formatKey
+        partFile = part
+        finalFile = target
+        segmentStartUs = timestampUs
+        segmentStartWallUs = SystemClock.elapsedRealtimeNanos() / 1_000L
+        lastPtsUs = -1L
+        samplesInSegment = 0
+        motionFramesInSegment = 0
+        audioFramesInSegment = 0L
+        audioOffsetUs = Long.MIN_VALUE
+    }
+
+    private fun startMuxer(newMuxer: MediaMuxer, fmt: MediaFormat) {
         track = newMuxer.addTrack(fmt)
 
         // Só cria a trilha de áudio se o áudio está chegando agora;
@@ -392,18 +421,6 @@ internal class SegmentWriter(
             newMuxer.setOrientationHint(orientationHint)
         }
         newMuxer.start()
-
-        muxer = newMuxer
-        segmentFormatKey = formatKey
-        partFile = part
-        finalFile = target
-        segmentStartUs = timestampUs
-        segmentStartWallUs = SystemClock.elapsedRealtimeNanos() / 1_000L
-        lastPtsUs = -1L
-        samplesInSegment = 0
-        motionFramesInSegment = 0
-        audioFramesInSegment = 0L
-        audioOffsetUs = Long.MIN_VALUE
     }
 
     private fun finishSegment() {
@@ -429,12 +446,6 @@ internal class SegmentWriter(
             onStatus("DVR: clipe descartado (${error.message ?: "erro ao fechar"})")
         } finally {
             runCatching { activeMuxer.release() }
-        }
-
-        if (ok && motionOnly && !hasMotion) {
-            runCatching { part?.delete() }
-            onStatus("DVR: ${clock()} sem movimento, clipe não guardado (falta de energia)")
-            return
         }
 
         val destination = if ((hasMotion || outage) && target != null) {

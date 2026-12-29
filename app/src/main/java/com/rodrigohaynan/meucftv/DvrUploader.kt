@@ -21,7 +21,7 @@ class DvrUploader(
     private val hubInfo: () -> String? = { null },
     /** Falta de energia com o envio pelo 4G desligado: a fila espera. */
     private val canUpload: () -> Boolean = { true },
-    /** Pelos dados móveis: envia só os clipes com movimento (economiza o plano). */
+    /** Pelos dados móveis: envia só os clipes com movimento (não estoura o plano). */
     private val onlyMotion: () -> Boolean = { false },
     private val onStatus: (String) -> Unit
 ) {
@@ -47,15 +47,18 @@ class DvrUploader(
         var uploadsSinceCleanup = CLEANUP_EVERY
         var backoffMs = 5_000L
         var sent = 0
+        // Clipe que falha sempre não pode travar a fila: vai para o fim dela.
+        val failures = HashMap<String, Int>()
 
         while (running.get()) {
+            var current: File? = null
             try {
                 trimLocal()
 
                 if (!canUpload()) {
                     onStatus(
-                        "Nuvem: sem internet na falta de energia • ${readyFiles().size} clipes guardados " +
-                            "no celular, sobem quando a internet voltar"
+                        "Nuvem: esperando a internet de casa • ${readyFiles().size} clipes guardados " +
+                            "no celular, sobem quando ela voltar"
                     )
                     if (!sleep(15_000)) break
                     continue
@@ -72,11 +75,13 @@ class DvrUploader(
                     if (!sleep(15_000)) break
                     continue
                 }
-                val next = if (onlyMotion()) {
-                    ready.firstOrNull { it.name.removeSuffix(".mp4").endsWith(DvrKeys.MOTION_SUFFIX) }
+                val candidates = if (onlyMotion()) {
+                    ready.filter { it.name.removeSuffix(".mp4").endsWith(DvrKeys.MOTION_SUFFIX) }
                 } else {
-                    ready.firstOrNull()
+                    ready
                 }
+                val next = candidates.firstOrNull { (failures[it.name] ?: 0) < MAX_FAILURES }
+                    ?: candidates.minByOrNull { failures[it.name] ?: 0 }
                 if (next == null) {
                     if (uploadsSinceCleanup >= CLEANUP_EVERY) {
                         cleanup()
@@ -87,13 +92,15 @@ class DvrUploader(
                 }
 
                 val parsed = parseLocalClipName(next.name)
-                if (parsed == null) {
+                if (parsed == null || next.length() == 0L) {
                     next.delete()
                     continue
                 }
 
+                current = next
                 store.upload(next, parsed.first, parsed.second)
                 next.delete()
+                failures.remove(next.name)
                 sent++
                 backoffMs = 5_000L
 
@@ -111,6 +118,8 @@ class DvrUploader(
             } catch (_: InterruptedException) {
                 break
             } catch (error: Exception) {
+                if (!running.get()) break
+                current?.let { failures[it.name] = (failures[it.name] ?: 0) + 1 }
                 onStatus(
                     "Nuvem: falha no envio (${error.message ?: error.javaClass.simpleName}) • " +
                         "fila ${readyFiles().size} • nova tentativa em ${backoffMs / 1000}s"
@@ -135,20 +144,26 @@ class DvrUploader(
             ?.sortedBy { it.name.substringAfterLast("__").removeSuffix(".mp4") }
             ?: emptyList()
 
-    /** Evita lotar o celular se ficar muito tempo sem internet. */
+    /**
+     * Evita lotar o celular se ficar muito tempo sem internet. Apaga até voltar a ter espaço,
+     * começando pelos clipes mais antigos e sem movimento.
+     */
     private fun trimLocal() {
         val files = readyFiles()
-        var total = files.sumOf { it.length() }
-        val free = outbox.usableSpace
+        if (files.isEmpty()) return
+        val total = files.sumOf { it.length() }
+        val missing = (LOCAL_MIN_FREE_BYTES - outbox.usableSpace).coerceAtLeast(0L)
+        val limit = minOf(LOCAL_MAX_BYTES, total - missing)
+        if (total <= limit) return
 
-        for (file in files) {
-            val tooBig = total > LOCAL_MAX_BYTES
-            val lowSpace = free in 1 until LOCAL_MIN_FREE_BYTES
-            if (!tooBig && !lowSpace) break
-            total -= file.length()
-            file.delete()
-            if (lowSpace) break
-        }
+        val byName = files.associateBy { it.name }
+        ClipRetention.toDelete(
+            files.map {
+                ClipRetention.Item(it.name, parseLocalClipName(it.name)?.second.orEmpty(), it.length())
+            },
+            limit.coerceAtLeast(0L),
+            System.currentTimeMillis()
+        ).forEach { byName[it.id]?.delete() }
     }
 
     private fun sleep(ms: Long): Boolean =
@@ -164,6 +179,7 @@ class DvrUploader(
 
     companion object {
         private const val CLEANUP_EVERY = 20
+        private const val MAX_FAILURES = 4
         private const val LOCAL_MAX_BYTES = 3L * 1024 * 1024 * 1024
         private const val LOCAL_MIN_FREE_BYTES = 500L * 1024 * 1024
     }

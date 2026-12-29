@@ -25,7 +25,9 @@ data class DiscoveredCamera(
     val name: String,
     val hardware: String,
     /** Celular Hub transmitindo a própria câmera (porta 8556). */
-    val isPhone: Boolean = false
+    val isPhone: Boolean = false,
+    /** Identidade ONVIF (não muda quando o IP muda). */
+    val deviceId: String = ""
 ) {
     val title: String
         get() = name.ifBlank { hardware.ifBlank { "Câmera" } }
@@ -117,7 +119,7 @@ object CameraDiscovery {
             }
         }.getOrDefault("").ifBlank { "Celular" }
 
-    private fun onvifProbe(context: Context): List<DiscoveredCamera> {
+    internal fun onvifProbe(context: Context): List<DiscoveredCamera> {
         val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
         val lock = wifi?.createMulticastLock("MeuCFTV-ONVIF")?.apply {
             setReferenceCounted(false)
@@ -206,7 +208,9 @@ object CameraDiscovery {
             onvifPort = port,
             rtspOpen = false,
             name = scope("name"),
-            hardware = scope("hardware")
+            hardware = scope("hardware"),
+            deviceId = Regex("EndpointReference[^>]*>\\s*<[^>]*Address[^>]*>\\s*([^<\\s]+)")
+                .find(xml)?.groupValues?.get(1)?.substringAfterLast("uuid:").orEmpty()
         )
     }
 
@@ -226,6 +230,7 @@ object CameraDiscovery {
                 if (address !is Inet4Address || address.isLoopbackAddress) continue
                 if (!address.isSiteLocalAddress) continue
                 val host = address.hostAddress ?: continue
+                if (HubNetworkInfo.isMobileData(network.name, host)) continue // nunca varre a rede do 4G
                 return host.substringBeforeLast('.')
             }
         }
@@ -248,7 +253,7 @@ object CameraDiscovery {
         return open.toList()
     }
 
-    private fun isOpen(host: String, port: Int, timeoutMs: Int): Boolean =
+    internal fun isOpen(host: String, port: Int, timeoutMs: Int): Boolean =
         runCatching {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(host, port), timeoutMs)

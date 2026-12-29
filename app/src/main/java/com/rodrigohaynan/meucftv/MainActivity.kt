@@ -83,6 +83,8 @@ class MainActivity : ComponentActivity() {
             packageManager.getPackageInfo(packageName, 0).versionName
         }.getOrNull().orEmpty()
 
+        HubAliveMonitor.schedule(this)
+
         setContent {
             MaterialTheme {
                 MeuCftvApp()
@@ -231,6 +233,7 @@ private fun MeuCftvApp() {
 
             hubPreferences.setEnabled(true)
             hubEnabled = true
+            HubAliveMonitor.schedule(context)
             hubAddresses =
                 HubNetworkInfo.addresses()
 
@@ -240,7 +243,7 @@ private fun MeuCftvApp() {
             }
 
             status =
-                "MeuCFTV Hub iniciado • RTSP 8554 • ONVIF 8500"
+                "MeuCFTV Hub iniciado"
         }.onFailure {
             status =
                 "Falha ao iniciar Hub: " +
@@ -262,6 +265,7 @@ private fun MeuCftvApp() {
 
         hubPreferences.setEnabled(false)
         hubEnabled = false
+        HubAliveMonitor.schedule(context)
         status = "MeuCFTV Hub desligado"
     }
 
@@ -338,6 +342,21 @@ private fun MeuCftvApp() {
             runCatching { PhoneCameraSync.sync(context, registry) }.getOrDefault(false)
         }
         if (changed) refreshCameras()
+    }
+
+    // Android 13+: sem esta permissão os avisos do Hub ("toque para religar",
+    // "Hub fora do ar") nunca aparecem.
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(hubEnabled, cameras.isNotEmpty()) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            (hubEnabled || cameras.isNotEmpty()) &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
     }
 
     // Depois de reiniciar o celular, o Android só deixa religar a câmera
@@ -739,6 +758,8 @@ private fun MeuCftvApp() {
                                 .fillMaxWidth()
                                 .height(150.dp)
                         )
+
+                        UpdateCard()
 
                         if (SupabaseConfig.isReady) {
                             AccountCard(onCamerasChanged = { refreshCameras() })

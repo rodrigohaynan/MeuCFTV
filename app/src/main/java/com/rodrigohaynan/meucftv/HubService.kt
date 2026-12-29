@@ -42,8 +42,12 @@ class HubService : Service() {
     private var intentionalStop =
         false
 
+    /** id da câmera -> gravador. Só a thread principal mexe aqui. */
     private val dvrRecorders =
-        ArrayList<DvrRecorder>()
+        LinkedHashMap<String, DvrRecorder>()
+
+    private val relocating = AtomicBoolean(false)
+    private val relocateAfter = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private var phoneRecorder:
         PhoneCameraRecorder? = null
@@ -119,6 +123,8 @@ class HubService : Service() {
             if (running.get()) {
                 if (phoneRecorder == null) {
                     startForegroundCompat()
+                } else {
+                    phoneRecorder?.kick()
                 }
                 startPhoneCamera(
                     CloudStore(this).load(),
@@ -137,7 +143,12 @@ class HubService : Service() {
 
         intentionalStop = false
 
-        startForegroundCompat()
+        if (!startForegroundCompat()) {
+            // O Android não deixou ligar em segundo plano: avisa em vez de fechar com erro.
+            notifyNeedsOpen(this, "O Android não deixou o Hub ligar sozinho. Toque para abrir e religar.")
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         if (
             running.compareAndSet(
@@ -200,15 +211,25 @@ class HubService : Service() {
             var minutes = 0
             override fun run() {
                 HubHealth.ping(this@HubService)
+                DeviceHeat.refresh(this@HubService)
                 applyOutageMode()
                 DvrStatus.outage = if (PowerOutage.active) PowerOutage.statusLine(this@HubService) else ""
-                if (PowerOutage.active) updateNotification()
+                updateNotification()
                 // A cada 12 h: mantém a conta (Supabase grátis) ativa e o IP de internet das câmeras em dia.
                 if (minutes % 720 == 0) {
                     Thread({
                         AccountSync.keepAlive(this@HubService)
                         AccountSync.learnPublicIps(this@HubService)
                     }, "MeuCFTV-Conta").start()
+                }
+                if (minutes % 60 == 30) {
+                    deleteBrokenClips(File(filesDir, "dvr_outbox"), 15 * 60_000L)
+                }
+                // Aprende a identidade das câmeras que estão ligadas (para achá-las se o IP mudar).
+                if (minutes == 3 || minutes % 720 == 719) {
+                    Thread({
+                        runCatching { CameraRelocator.learnIdentities(this@HubService) }
+                    }, "MeuCFTV-Identidade").start()
                 }
                 minutes++
                 heartbeat.postDelayed(this, 60_000L)
@@ -279,9 +300,10 @@ class HubService : Service() {
     private fun applyOutageMode() {
         val recorder = phoneRecorder ?: return
         val mode = when {
-            !PowerOutage.active -> PhoneCamMode.NORMAL
+            !PowerOutage.active -> if (DeviceHeat.hot) PhoneCamMode.COOLING else PhoneCamMode.NORMAL
             PowerOutage.batteryPct in 0..PowerOutage.LOW_BATTERY_PCT -> PhoneCamMode.PAUSED
             PowerOutage.settings(this).saveBattery -> PhoneCamMode.SAVING
+            DeviceHeat.hot -> PhoneCamMode.COOLING
             else -> PhoneCamMode.NORMAL
         }
         if (recorder.mode != mode) {
@@ -300,6 +322,9 @@ class HubService : Service() {
 
         val outbox =
             File(filesDir, "dvr_outbox")
+
+        // Sobras de clipes interrompidos (celular desligou no meio): não abrem, só ocupam espaço.
+        deleteBrokenClips(outbox, 2 * 60_000L)
 
         val cloudReady =
             cloud.dvrEnabled && cloud.isConfigured
@@ -338,25 +363,16 @@ class HubService : Service() {
                     outbox,
                     hubInfo = { currentHubInfo() },
                     canUpload = { PowerOutage.uploadAllowed(this) },
-                    onlyMotion = { PowerOutage.onlyMotionUploads() }
+                    onlyMotion = {
+                        cloud.motionSensitivity > 0 && PowerOutage.onlyMotionUploads(this)
+                    }
                 ) {
                     DvrStatus.uploader = it
                 }.also {
                     it.start()
                 }
 
-                cameras.forEach { camera ->
-                    val name = camera.config.name
-                    dvrRecorders += DvrRecorder(
-                        camera.config,
-                        cloud,
-                        outbox
-                    ) {
-                        DvrStatus.setCamera(name, it)
-                    }.also {
-                        it.start()
-                    }
-                }
+                cameras.forEach { startRecorder(it, cloud, outbox) }
             }
         }
 
@@ -366,6 +382,63 @@ class HubService : Service() {
             cloud,
             outbox
         )
+    }
+
+    private fun deleteBrokenClips(outbox: File, olderThanMs: Long) {
+        val now = System.currentTimeMillis()
+        outbox.listFiles()
+            ?.filter { it.name.endsWith(".part") && now - it.lastModified() > olderThanMs }
+            ?.forEach { runCatching { it.delete() } }
+    }
+
+    private fun startRecorder(camera: SavedCamera, cloud: CloudConfig, outbox: File) {
+        val name = camera.config.name
+        dvrRecorders[camera.id] = DvrRecorder(
+            camera.config,
+            cloud,
+            outbox,
+            onUnreachable = { relocate(camera.id) }
+        ) {
+            DvrStatus.setCamera(name, it)
+        }.also {
+            it.start()
+        }
+    }
+
+    /**
+     * A câmera não responde mais no IP cadastrado: procura na rede se ela mudou de IP
+     * (comum depois de queda de energia) e volta a gravar no endereço novo.
+     */
+    private fun relocate(cameraId: String) {
+        if (PowerOutage.active) return // sem energia a câmera está desligada mesmo
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now < (relocateAfter[cameraId] ?: 0L) || !relocating.compareAndSet(false, true)) return
+        relocateAfter[cameraId] = now + RELOCATE_EVERY_MS
+        Thread({
+            try {
+                val camera = CameraRegistry(this).list().firstOrNull { it.id == cameraId } ?: return@Thread
+                val old = camera.config.host.trim()
+                val found = CameraRelocator.find(this, camera) ?: return@Thread
+                val updated = CameraRegistry(this).update(cameraId) { it.copy(host = found) } ?: return@Thread
+                CameraMoves.add(this, old, found)
+                DvrStatus.setCamera(updated.config.name, "o IP mudou de $old para $found; reconectando")
+                val cloud = CloudStore(this).load()
+                heartbeat.post {
+                    val previous = dvrRecorders[cameraId]
+                    if (running.get() && previous != null) {
+                        previous.requestStop()
+                        startRecorder(updated, cloud, File(filesDir, "dvr_outbox"))
+                    }
+                }
+                currentHubInfo()?.let { json ->
+                    if (cloud.isConfigured) runCatching { ClipStores.create(this, cloud).putHubInfo(json) }
+                }
+            } catch (_: Exception) {
+                // tenta de novo mais tarde
+            } finally {
+                relocating.set(false)
+            }
+        }, "MeuCFTV-ProcuraIP").start()
     }
 
     private fun startPhoneCamera(
@@ -476,6 +549,7 @@ class HubService : Service() {
                 keepAlive,
                 HubHealth.lastGap(this).orEmpty(),
                 PowerOutage.statusLine(this),
+                DeviceHeat.statusLine(),
                 "Acesso remoto: ${RemoteAccessHost.status}",
                 head,
                 "Marcadas para gravar: " + recording.ifBlank { "nenhuma câmera IP" },
@@ -494,13 +568,18 @@ class HubService : Service() {
             settings.name,
             settings.livePassword,
             HubNetworkInfo.addresses(),
-            phoneSlug
+            phoneSlug,
+            CameraMoves.all(this)
         )
     }
 
     private fun stopDvr() {
-        dvrRecorders.forEach { it.stop() }
+        // Pede para todos pararem e espera juntos (um por um travaria a tela com várias câmeras).
+        val stopping = dvrRecorders.values.toList()
         dvrRecorders.clear()
+        stopping.forEach { it.requestStop() }
+        val deadline = android.os.SystemClock.elapsedRealtime() + 2_500L
+        stopping.forEach { it.awaitStop(deadline) }
 
         phoneRecorder?.stop()
         phoneRecorder = null
@@ -591,7 +670,15 @@ class HubService : Service() {
         }
     }
 
-    private fun startForegroundCompat() {
+    /** false = o Android recusou o serviço em primeiro plano. */
+    private fun startForegroundCompat(): Boolean = try {
+        startForegroundTyped()
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun startForegroundTyped() {
         val notification =
             buildNotification()
 
@@ -707,10 +794,6 @@ class HubService : Service() {
                     PendingIntent.FLAG_IMMUTABLE
             )
 
-        val remote =
-            HubNetworkInfo
-                .bestRemoteAddress()
-
         val text =
             if (PowerOutage.active) {
                 "⚡ Falta de energia • bateria ${PowerOutage.batteryPct}% • " +
@@ -719,11 +802,15 @@ class HubService : Service() {
                         phoneRecorder?.mode == PhoneCamMode.SAVING -> "gravando leve"
                         else -> "gravando"
                     }
-            } else if (remote != null) {
-                "Ativo • $remote • RTSP $RTSP_PROXY_PORT • ONVIF $ONVIF_PROXY_PORT" +
-                    (if (dvrRecorders.isNotEmpty() || phoneRecorder != null) " • DVR nuvem" else "")
             } else {
-                "Ativo • aguardando rede privada/Tailscale"
+                val cameras = dvrRecorders.size + if (phoneRecorder != null) 1 else 0
+                val recording = when (cameras) {
+                    0 -> "Ativo • nenhuma câmera gravando"
+                    1 -> "Cuidando de 1 câmera"
+                    else -> "Cuidando de $cameras câmeras"
+                }
+                recording + (if (DeviceHeat.hot) " • celular quente" else "") +
+                    (if (Rtc.isEnabled(this)) " • acesso remoto ligado" else "")
             }
 
         return Notification
@@ -742,6 +829,7 @@ class HubService : Service() {
             .setContentIntent(
                 openIntent
             )
+            .setOnlyAlertOnce(true)
             .setOngoing(true)
             .addAction(
                 Notification.Action
@@ -831,6 +919,11 @@ class HubService : Service() {
                     ) {
                         val client =
                             localServer.accept()
+
+                        if (!NetRules.isLocalPeer(client.inetAddress)) {
+                            runCatching { client.close() }
+                            continue
+                        }
 
                         executor.execute {
                             bridge(client)
@@ -1029,5 +1122,8 @@ class HubService : Service() {
 
         private const val NOTIFICATION_ID =
             4040
+
+        private const val RELOCATE_EVERY_MS =
+            10 * 60_000L
     }
 }

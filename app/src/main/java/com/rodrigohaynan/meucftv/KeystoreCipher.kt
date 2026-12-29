@@ -33,15 +33,19 @@ class KeystoreCipher(private val alias: String) {
             val iv = Base64.decode(ivText, Base64.NO_WRAP)
             val payload = Base64.decode(payloadText, Base64.NO_WRAP)
 
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            // Nunca cria chave nova aqui: isso inutilizaria as senhas já guardadas.
+            val key = existingKey() ?: return ""
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
             String(cipher.doFinal(payload), Charsets.UTF_8)
         }.getOrDefault("")
     }
 
-    private fun getOrCreateKey(): SecretKey {
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val existing = keyStore.getKey(alias, null) as? SecretKey
-        if (existing != null) return existing
+    private fun existingKey(): SecretKey? =
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(alias, null) as? SecretKey
+
+    /** Uma thread por vez: duas criando a chave juntas fariam uma apagar a da outra. */
+    private fun getOrCreateKey(): SecretKey = synchronized(LOCK) {
+        existingKey()?.let { return it }
 
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
             init(
@@ -58,6 +62,7 @@ class KeystoreCipher(private val alias: String) {
     }
 
     companion object {
+        private val LOCK = Any()
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
     }
 }

@@ -2,16 +2,23 @@ name: Android CI
 
 on:
   push:
-    branches: ["main", "dvr-nuvem"]
+    branches: ["dvr-nuvem", "auditoria-**"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "dvr-nuvem"]
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.apk.outputs.version }}
+      signed: ${{ steps.key.outputs.signed }}
 
     steps:
       - name: Checkout
@@ -34,6 +41,7 @@ jobs:
           gradle-version: "9.1.0"
 
       - name: Prepare fixed signing key
+        id: key
         env:
           KEYSTORE_B64: ${{ secrets.MEUCFTV_KEYSTORE_B64 }}
           KEYSTORE_PASSWORD: ${{ secrets.MEUCFTV_KEYSTORE_PASSWORD }}
@@ -42,49 +50,99 @@ jobs:
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/meucftv.keystore"
             echo "MEUCFTV_KEYSTORE_FILE=$RUNNER_TEMP/meucftv.keystore" >> "$GITHUB_ENV"
             echo "MEUCFTV_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "Assinatura fixa ativada"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Segredos MEUCFTV_KEYSTORE_B64/MEUCFTV_KEYSTORE_PASSWORD ausentes: APK com assinatura debug temporaria"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Sem a chave fixa: APK com assinatura temporaria (nao sera publicado)"
           fi
 
-      - name: Build debug APK
+      - name: Unit tests and APKs
         run: |
           set -o pipefail
-          gradle :app:assembleDebug --no-daemon 2>&1 | tee build.log
+          gradle :app:testDebugUnitTest :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --continue 2>&1 | tee build.log
 
-      - name: Report compile errors
+      - name: Report errors
         if: failure()
         run: |
-          grep -E "^e: |error:|What went wrong" -A2 build.log | head -60 | while IFS= read -r line; do echo "::error::$line"; done
+          grep -E "^e: |error:|What went wrong|FAILED|AssertionError|Missing class|ERROR:" -A2 build.log | head -60 | while IFS= read -r line; do echo "::error::$line"; done
 
       - name: Prepare APK files
+        id: apk
         run: |
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
-          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/MeuCFTV-v$VERSION.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk dist/MeuCFTV.apk
+          cp app/build/outputs/apk/release/app-release.apk "dist/MeuCFTV-v$VERSION.apk"
+          cp app/build/outputs/apk/release/app-release.apk dist/MeuCFTV.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/teste-app.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk dist/teste-runner.apk
           unzip -tq dist/MeuCFTV.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs dist/MeuCFTV.apk | grep "SHA-1"
+          echo "::notice::APK $(du -h dist/MeuCFTV.apk | cut -f1), $("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs dist/MeuCFTV.apk | grep -m1 'SHA-1')"
 
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: apks
+          path: dist
+          if-no-files-found: error
+          retention-days: 14
+
+  device-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apks
+          path: dist
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Test on an Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back virtualscene
+          script: bash tools/teste-emulador.sh
+      - name: Upload screens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telas
+          path: telas
+          if-no-files-found: ignore
+          retention-days: 14
+
+  publish:
+    needs: [build, device-test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dvr-nuvem' && needs.build.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: apks
+          path: dist
       - name: Publish APK (download direto, sem login)
-        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ env.APP_VERSION }}-build${{ github.run_number }}
-          name: MeuCFTV Hub v${{ env.APP_VERSION }} (build ${{ github.run_number }})
+          tag_name: v${{ needs.build.outputs.version }}-build${{ github.run_number }}
+          name: MeuCFTV Hub v${{ needs.build.outputs.version }} (build ${{ github.run_number }})
           target_commitish: ${{ github.sha }}
           body: |
             Baixe **MeuCFTV.apk** abaixo e instale no celular.
             Link fixo da versão mais nova: https://github.com/${{ github.repository }}/releases/latest/download/MeuCFTV.apk
           files: |
-            dist/MeuCFTV-v${{ env.APP_VERSION }}.apk
+            dist/MeuCFTV-v${{ needs.build.outputs.version }}.apk
             dist/MeuCFTV.apk
           make_latest: true
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: MeuCFTV-v0.19.5
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 30

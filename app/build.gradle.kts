@@ -11,8 +11,10 @@ android {
         applicationId = "com.rodrigohaynan.meucftv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 51
-        versionName = "0.19.5"
+        versionCode = 52
+        versionName = "0.20.0"
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Só celulares ARM (todos os atuais): deixa o APK menor com o WebRTC.
         ndk {
@@ -43,6 +45,14 @@ android {
                 signingConfig = signingConfigs.getByName("fixa")
             }
         }
+        // Versão entregue: não depurável (os dados do app não podem ser lidos por USB),
+        // menor e mais rápida.
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName(if (fixedKeystore != null) "fixa" else "debug")
+        }
     }
 
     compileOptions {
@@ -52,6 +62,10 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     packaging {
@@ -83,4 +97,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

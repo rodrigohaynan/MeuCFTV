@@ -15,8 +15,17 @@ class OnvifClient(
     private val config: CameraConfig
 ) {
     // Em casa: a câmera; fora de casa: o túnel do acesso remoto.
-    private val endpoint: Pair<String, Int> by lazy {
-        RemoteAccess.routeAnyFor(config, config.onvifPort, config.publicOnvifPort)
+    @Volatile
+    private var route: Pair<String, Int>? = null
+
+    /** Caminho até a câmera; recalculado depois de uma falha (ex.: saiu de casa). */
+    private val endpoint: Pair<String, Int>
+        get() = route ?: RemoteAccess.routeAnyFor(config, config.onvifPort, config.publicOnvifPort)
+            .also { route = it }
+
+    private fun forgetRoute() {
+        route = null
+        session = null
     }
 
     @Volatile
@@ -239,6 +248,13 @@ class OnvifClient(
             }
 
             return response
+        } catch (error: IOException) {
+            if (error is java.net.ConnectException || error is java.net.SocketTimeoutException ||
+                error is java.net.NoRouteToHostException
+            ) {
+                forgetRoute()
+            }
+            throw error
         } finally {
             connection.disconnect()
         }

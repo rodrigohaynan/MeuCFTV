@@ -41,6 +41,8 @@ object PhoneCameraSync {
                 .getOrNull()
                 ?.let { HubInfo.parse(it) }
 
+            if (info != null && info.moved.isNotEmpty() && applyMoves(registry, info.moved)) changed = true
+
             if (info != null && info.addresses.isNotEmpty() && info.password.isNotBlank()) {
                 context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                     .edit().putString(KEY_HUB_SLUG, info.slug).apply()
@@ -82,6 +84,27 @@ object PhoneCameraSync {
             }
         }
 
+        return changed
+    }
+
+    /**
+     * O Hub achou câmeras que mudaram de IP: atualiza a lista deste celular também.
+     * Só troca se, na mesma rede, o IP antigo não responde e o novo aceita a senha da câmera
+     * (fora de casa não precisa: o Hub já converte o endereço pelo túnel).
+     */
+    private fun applyMoves(registry: CameraRegistry, moved: Map<String, String>): Boolean {
+        var changed = false
+        registry.list().filter { it.config.rtspPath != PhoneLiveServer.PATH }.forEach { camera ->
+            val c = camera.config
+            val target = moved[c.host.trim()] ?: return@forEach
+            if (!CameraDiscovery.isOpen(c.host.trim(), c.rtspPort, 1_200) &&
+                CameraDiscovery.isOpen(target, c.rtspPort, 1_200) &&
+                CameraRelocator.accepts(c.copy(host = target))
+            ) {
+                registry.update(camera.id) { it.copy(host = target) }
+                changed = true
+            }
+        }
         return changed
     }
 

@@ -499,7 +499,12 @@ fun CloudSettingsCard(
                                 val clipboard =
                                     context.getSystemService(ClipboardManager::class.java)
                                 clipboard?.setPrimaryClip(
-                                    ClipData.newPlainText("MeuCFTV nuvem", cloud.toShareJson())
+                                    ClipData.newPlainText("MeuCFTV nuvem", cloud.toShareJson()).apply {
+                                        // O Android não mostra a chave na prévia do que foi copiado.
+                                        description.extras = android.os.PersistableBundle().apply {
+                                            putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                        }
+                                    }
                                 )
                                 message =
                                     "Acesso copiado. No outro celular, toque em Colar acesso. " +

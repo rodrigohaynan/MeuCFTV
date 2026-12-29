@@ -40,6 +40,16 @@ fun RtspPlayer(
 ) {
     val context = LocalContext.current
     var attempt by remember { mutableStateOf(0) }
+    // Falhas seguidas: define a espera até tentar de novo sozinho.
+    val retry = remember(config.host, config.rtspPath, config.password) { RetryState() }
+    // App minimizado: para o vídeo (não gasta dados) e volta quando o app volta.
+    val visible = rememberAppVisible(
+        keepRunning = { controller.isRecording() },
+        onReturn = {
+            retry.failures = 0
+            attempt += 1
+        }
+    )
     key(config.host, config.rtspPort, config.rtspPath, config.rtspUser, config.password, attempt) {
         // Em casa conecta direto; fora de casa, pelo acesso remoto (túnel até o Hub).
         var routed by remember { mutableStateOf<CameraConfig?>(null) }
@@ -70,6 +80,11 @@ fun RtspPlayer(
 
         val target = routed
         val reason = failure
+        LaunchedEffect(reason) {
+            if (reason == null) return@LaunchedEffect
+            delay(retry.nextDelayMs(minimum = 20_000L))
+            attempt += 1
+        }
         if (target == null) {
             Box(modifier = modifier) {
                 Column(
@@ -92,7 +107,16 @@ fun RtspPlayer(
                 }
             }
         } else {
-            RtspPlayerConnection(target, controller, onAudioDetected, onStatus, modifier, onPlayingChanged)
+            RtspPlayerConnection(
+                target, controller, onAudioDetected, onStatus, modifier,
+                onPlayingChanged = {
+                    if (it) retry.failures = 0
+                    onPlayingChanged(it)
+                },
+                stopSignal = visible,
+                retry = retry,
+                onRetry = { attempt += 1 }
+            )
         }
     }
 }
@@ -104,7 +128,10 @@ private fun RtspPlayerConnection(
     onAudioDetected: () -> Unit,
     onStatus: (String) -> Unit,
     modifier: Modifier,
-    onPlayingChanged: (Boolean) -> Unit
+    onPlayingChanged: (Boolean) -> Unit,
+    stopSignal: AppVisibility,
+    retry: RetryState,
+    onRetry: () -> Unit
 ) {
     key(
         config.host,
@@ -117,6 +144,7 @@ private fun RtspPlayerConnection(
         var audioReported by remember { mutableStateOf(false) }
         var playing by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
+        var wrongPassword by remember { mutableStateOf(false) }
 
         val uri = remember(
             config.host,
@@ -147,6 +175,7 @@ private fun RtspPlayerConnection(
                     target.post {
                         playing = false
                         failed = true
+                        wrongPassword = true
                         onPlayingChanged(false)
                         onStatus("Falha RTSP: usuário ou senha inválidos")
                     }
@@ -209,10 +238,9 @@ private fun RtspPlayerConnection(
                 uri = uri,
                 username = config.rtspUser.ifBlank { null },
                 password = config.password.ifBlank { null },
-                userAgent = "MeuCFTV/0.2.0",
+                userAgent = "MeuCFTV",
                 socketTimeout = 7_000
             )
-            target.debug = true
             controller.attach(target)
             target.start(
                 requestVideo = true,
@@ -222,12 +250,21 @@ private fun RtspPlayerConnection(
         }
 
         DisposableEffect(Unit) {
+            stopSignal.onHidden = { view?.let { current -> runCatching { current.stop() } } }
             onDispose {
+                stopSignal.onHidden = null
                 view?.let { current ->
                     controller.detach(current)
                     runCatching { current.stop() }
                 }
             }
+        }
+
+        // Caiu: tenta de novo sozinho, refazendo o caminho (Wi‑Fi de casa ou acesso remoto).
+        LaunchedEffect(failed) {
+            if (!failed || wrongPassword) return@LaunchedEffect
+            delay(retry.nextDelayMs())
+            onRetry()
         }
 
         Box(modifier = modifier) {
@@ -236,6 +273,8 @@ private fun RtspPlayerConnection(
                 factory = { context ->
                     RtspSurfaceView(context).also { rtspView ->
                         view = rtspView
+                        // Assistindo, a tela não apaga. No Hub apaga normalmente (fica ligado 24 h).
+                        rtspView.keepScreenOn = !HubPreferences(context).isEnabled()
                         startStream(rtspView)
                     }
                 }
@@ -251,9 +290,7 @@ private fun RtspPlayerConnection(
             }
             if (failed) {
                 FilledTonalButton(
-                    onClick = {
-                        view?.let { startStream(it) }
-                    },
+                    onClick = onRetry,
                     modifier = Modifier
                         .align(Alignment.Center)
                         .padding(10.dp)
@@ -275,4 +312,48 @@ private fun buildRtspUri(config: CameraConfig): Uri {
     return Uri.parse(
         "rtsp://${config.host}:${config.rtspPort}$path"
     )
+}
+
+/** Espera crescente entre tentativas automáticas: 3, 6, 12, 24 e no máximo 30 s. */
+internal class RetryState {
+    var failures = 0
+
+    fun nextDelayMs(minimum: Long = 3_000L): Long {
+        val wait = (3_000L shl failures.coerceIn(0, 4)).coerceAtMost(30_000L)
+        failures++
+        return maxOf(wait, minimum)
+    }
+}
+
+/** Avisa quando o app sai da tela, para o vídeo parar de gastar dados. */
+internal class AppVisibility {
+    var onHidden: (() -> Unit)? = null
+}
+
+@Composable
+internal fun rememberAppVisible(keepRunning: () -> Boolean = { false }, onReturn: () -> Unit): AppVisibility {
+    val context = LocalContext.current
+    val visibility = remember { AppVisibility() }
+    val currentReturn by androidx.compose.runtime.rememberUpdatedState(onReturn)
+    val currentKeep by androidx.compose.runtime.rememberUpdatedState(keepRunning)
+    DisposableEffect(context) {
+        val lifecycle = (context as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+        var stopped = false
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> if (!currentKeep()) {
+                    stopped = true
+                    visibility.onHidden?.invoke()
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_START -> if (stopped) {
+                    stopped = false
+                    currentReturn()
+                }
+                else -> Unit
+            }
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
+    return visibility
 }

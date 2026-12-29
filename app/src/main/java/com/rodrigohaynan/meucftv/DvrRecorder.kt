@@ -40,6 +40,8 @@ class DvrRecorder(
     private val camera: CameraConfig,
     private val cloud: CloudConfig,
     private val outbox: File,
+    /** A câmera não responde nem à conexão há várias tentativas (pode ter mudado de IP). */
+    private val onUnreachable: () -> Unit = {},
     private val onStatus: (String) -> Unit
 ) {
     private val running = AtomicBoolean(false)
@@ -53,35 +55,41 @@ class DvrRecorder(
     @Volatile
     private var currentSocket: Socket? = null
 
+    @Volatile
+    private var connected = false
+
     fun start() {
         if (!running.compareAndSet(false, true)) return
 
         outbox.mkdirs()
-        // Arquivos .part são restos de uma sessão interrompida e não têm índice MP4.
-        outbox.listFiles()
-            ?.filter { it.name.endsWith(".part") }
-            ?.forEach { runCatching { it.delete() } }
-
         worker = Thread({ loop() }, "MeuCFTV-DVR").apply { start() }
     }
 
-    fun stop() {
+    /** Manda parar sem esperar; o clipe em andamento é fechado pela própria thread. */
+    fun requestStop() {
         running.set(false)
         sessionStop?.set(true)
         runCatching { currentSocket?.close() }
-        val thread = worker
+        runCatching { worker?.interrupt() }
+    }
+
+    fun awaitStop(deadlineElapsedMs: Long) {
+        val left = deadlineElapsedMs - SystemClock.elapsedRealtime()
+        if (left > 0) runCatching { worker?.join(left) }
         worker = null
-        runCatching { thread?.interrupt() }
-        runCatching { thread?.join(3_000) }
     }
 
     private fun loop() {
         var failures = 0
+        var unreachable = 0
         while (running.get()) {
+            connected = false
             val wroteFrames = runSession()
             if (!running.get()) break
 
             failures = if (wroteFrames) 0 else failures + 1
+            unreachable = if (connected) 0 else unreachable + 1
+            if (unreachable >= 3) onUnreachable()
             val waitMs = (5_000L * (failures + 1)).coerceAtMost(60_000L)
             onStatus("DVR: reconectando à câmera em ${waitMs / 1000}s")
 
@@ -91,7 +99,6 @@ class DvrRecorder(
                 // stop() interrompe a espera.
             }
         }
-        onStatus("DVR parado")
     }
 
     private fun streamPath(): String {
@@ -132,7 +139,7 @@ class DvrRecorder(
 
         // O SDP lido pela biblioteca nem sempre identifica o áudio das Yoosee
         // (ex.: G.711 sem rtpmap). O mesmo leitor da gravação manual acerta.
-        val probedAudio: RtspClient.AudioTrack? = if (cloud.recordAudio) {
+        val probedAudio: RtspClient.AudioTrack? = if (cloud.recordAudio && running.get()) {
             runCatching {
                 RtspSdpProbe.probe(camera.copy(rtspPath = streamPath())).audio
             }.getOrNull()?.let { audio ->
@@ -162,6 +169,7 @@ class DvrRecorder(
 
             socket = NetUtils.createSocketAndConnect(camera.host, camera.rtspPort, 7_000)
             currentSocket = socket
+            connected = true
 
             val listener = object : RtspClient.RtspClientListener {
                 override fun onRtspConnecting() = Unit

@@ -174,7 +174,7 @@ fun PowerOutageSection() {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Enviar pelo 4G (se tiver chip)", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "Os clipes com movimento sobem na hora pelos dados móveis (cerca de 1,5 MB cada); " +
+                    "Sem o Wi‑Fi de casa, os clipes com movimento sobem na hora pelos dados móveis; " +
                         "os outros ficam no celular e sobem quando o Wi‑Fi voltar. Deixe os dados móveis ligados.",
                     style = MaterialTheme.typography.bodySmall
                 )

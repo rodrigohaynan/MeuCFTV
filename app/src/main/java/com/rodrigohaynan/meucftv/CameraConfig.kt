@@ -30,7 +30,9 @@ data class CameraConfig(
     val publicOnvifPort: Int = 0,
     /** IP de internet da rede da câmera, aprendido sozinho quando um celular está nela. */
     val publicIp: String = "",
-    val publicIpAt: Long = 0L
+    val publicIpAt: Long = 0L,
+    /** Identidade ONVIF da câmera: serve para achá-la de novo se o roteador trocar o IP. */
+    val deviceId: String = ""
 ) {
     /** Endereço de internet a tentar fora da rede da câmera (DDNS tem prioridade). */
     val publicTarget: String?

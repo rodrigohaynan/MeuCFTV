@@ -75,19 +75,12 @@ class R2ClipStore(cloud: CloudConfig) : ClipStore {
             .sortedBy { it.stamp }
 
     override fun enforceQuota(limitBytes: Long): Int {
-        val clips = client.list(DvrKeys.ROOT).objects.filter { it.key.endsWith(".mp4") }
-        var total = clips.sumOf { it.size }
-        if (total <= limitBytes) return 0
-
-        val target = (limitBytes * 0.95).toLong()
-        var removed = 0
-        for (obj in clips.sortedBy { DvrKeys.stamp(it.key) }) {
-            if (total <= target) break
-            client.delete(obj.key)
-            total -= obj.size
-            removed++
-        }
-        return removed
+        val clips = client.list(DvrKeys.ROOT).objects
+            .filter { it.key.endsWith(".mp4") }
+            .map { ClipRetention.Item(it.key, DvrKeys.stamp(it.key), it.size) }
+        val old = ClipRetention.toDelete(clips, limitBytes, System.currentTimeMillis())
+        old.forEach { client.delete(it.id) }
+        return old.size
     }
 
     override fun playback(clip: ClipRef): PlaybackSource =
@@ -153,7 +146,8 @@ class LocalAwareClipStore(
             emptyList()
         }
         val sent = remote.map { it.stamp }.toSet()
-        return (remote + localClips.filter { it.stamp !in sent }).sortedBy { it.stamp }
+        // Um envio repetido depois de uma queda pode deixar dois arquivos iguais no Drive.
+        return (remote + localClips.filter { it.stamp !in sent }).distinctBy { it.stamp }.sortedBy { it.stamp }
     }
 
     override fun playback(clip: ClipRef): PlaybackSource =
