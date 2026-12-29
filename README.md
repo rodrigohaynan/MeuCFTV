@@ -13,6 +13,11 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+## Novidades da v0.20.1
+
+- No Hub, a câmera do próprio celular volta a aparecer no Ao vivo: uma entrada antiga dele, com IP que mudou, fazia o Hub chamar a si mesmo pela internet. A entrada repetida some sozinha.
+- Mensagens de conexão mais simples, sem "fora de casa".
+
 ## Novidades da v0.20.0 (auditoria completa)
 
 **Gravação**

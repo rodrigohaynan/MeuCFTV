@@ -159,6 +159,44 @@ class DeviceTest {
         return counts
     }
 
+    /** No Hub, uma entrada antiga dele mesmo (com IP que mudou) usa a câmera local e some da lista. */
+    @Test
+    fun hubNaoChamaASiMesmoPelaInternet() {
+        val phones = PhoneCameraStore(context)
+        val hub = HubPreferences(context)
+        val before = phones.load()
+        val wasHub = hub.isEnabled()
+        val registry = CameraRegistry(context)
+        try {
+            phones.save(before.copy(enabled = true, name = "Celular Note 12"))
+            hub.setEnabled(true)
+            val old = registry.upsert(
+                SavedCamera(
+                    "cam-antiga",
+                    CameraConfig(
+                        name = "Celular Note 12", host = "10.9.8.7", rtspPort = PhoneLiveServer.PORT,
+                        rtspPath = PhoneLiveServer.PATH, password = phones.load().livePassword
+                    )
+                )
+            )
+            registry.select(old.id)
+            val routed = RemoteAccess.routeConfig(context, old.config)
+            assertEquals("127.0.0.1", routed.host)
+            assertEquals(PhoneLiveServer.PORT, routed.rtspPort)
+
+            assertTrue(PhoneCameraSync.sync(context, registry))
+            val own = registry.list().filter { it.config.rtspPath == PhoneLiveServer.PATH }
+            assertEquals(listOf(PhoneCameraSync.LOCAL_ID), own.map { it.id })
+            assertEquals("Celular Note 12", own.single().config.name)
+            assertEquals(PhoneCameraSync.LOCAL_ID, registry.selected()?.id)
+            assertEquals(false, PhoneCameraSync.sync(context, registry)) // estável: não fica mudando
+        } finally {
+            hub.setEnabled(wasHub)
+            phones.save(before)
+            registry.list().filter { it.config.rtspPath == PhoneLiveServer.PATH }.forEach { registry.remove(it.id) }
+        }
+    }
+
     @Test
     fun senhasDasCamerasSobrevivemAMudancas() {
         val registry = CameraRegistry(context)

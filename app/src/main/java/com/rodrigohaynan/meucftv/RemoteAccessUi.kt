@@ -51,7 +51,7 @@ fun RemoteAccessCard(hubEnabled: Boolean) {
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("Acesso remoto (fora de casa)", style = MaterialTheme.typography.titleMedium)
+            Text("Acesso remoto", style = MaterialTheme.typography.titleMedium)
             Text(
                 "Veja as câmeras e o celular Hub pelo 4G/5G ou outro Wi‑Fi, sem Tailscale. " +
                     "Os celulares se ligam direto pela internet; a nuvem só troca o convite.",
@@ -132,7 +132,7 @@ fun RemoteAccessCard(hubEnabled: Boolean) {
                     )
                 }
                 Text(
-                    "Para testar como se estivesse na rua: desligue o Wi‑Fi deste celular e toque em Testar.",
+                    "Para testar pela rede móvel: desligue o Wi‑Fi deste celular e toque em Testar.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }

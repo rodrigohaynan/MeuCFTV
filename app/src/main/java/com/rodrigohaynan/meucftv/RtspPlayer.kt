@@ -61,21 +61,22 @@ fun RtspPlayer(
             val job = launch {
                 while (true) {
                     delay(1_500)
-                    waiting = "Fora de casa? " + RemoteAccess.status
+                    waiting = RemoteAccess.status.takeIf { it.endsWith("...") } ?: "Conectando..."
                 }
             }
             val result = withContext(Dispatchers.IO) { RemoteAccess.routeConfig(context, config) }
             job.cancel()
-            val remote = result != config
+            val remote = result != config &&
+                (result.host != "127.0.0.1" || RemoteAccess.isTunnelPort(result.rtspPort))
             onRemote(remote)
             val reason = RemoteAccess.lastFailure
             if (!remote && reason != null && Rtc.isPrivate(config.host.trim())) {
                 // Nem a rede de casa nem o acesso remoto: mostra o motivo, sem tentar à toa.
                 failure = reason
-                onStatus("Acesso remoto: $reason")
+                onStatus("Sem conexão: $reason")
                 return@LaunchedEffect
             }
-            if (remote) onStatus("Fora de casa: vídeo pelo acesso remoto")
+            if (remote) onStatus("Conectado pela internet")
             routed = result
         }
 
@@ -95,7 +96,7 @@ fun RtspPlayer(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        if (reason != null) "Não deu para ver fora de casa: $reason" else waiting,
+                        if (reason != null) "Sem imagem: $reason" else waiting,
                         color = androidx.compose.ui.graphics.Color.White,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )

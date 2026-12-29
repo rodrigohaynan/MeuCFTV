@@ -468,7 +468,7 @@ private fun MeuCftvApp() {
                 if (remote && liveHd && !autoSdApplied) {
                     autoSdApplied = true
                     liveHd = false
-                    status = "Fora de casa: qualidade SD para economizar dados (toque em FHD para trocar)"
+                    status = "Qualidade SD para economizar dados (toque em FHD para trocar)"
                 }
             },
             modifier = modifier
@@ -1023,7 +1023,7 @@ private fun HubCard(
                 )
             } else {
                 Text(
-                    "Fora de casa, o seu celular liga neste Hub pela internet (Configurações > " +
+                    "O seu celular liga neste Hub pela internet (Configurações > " +
                         "Acesso remoto). Não precisa de Tailscale.",
                     style =
                         MaterialTheme.typography

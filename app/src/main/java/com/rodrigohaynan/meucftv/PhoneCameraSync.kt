@@ -14,17 +14,40 @@ object PhoneCameraSync {
     const val LOCAL_ID = "cam-phone-local"
     const val REMOTE_ID = "cam-phone-remote"
 
+    /** Esta entrada da lista é a câmera deste próprio celular (mesmo com um IP antigo)? */
+    fun isThisPhone(context: Context, camera: CameraConfig): Boolean {
+        if (camera.rtspPath != PhoneLiveServer.PATH || !HubPreferences(context).isEnabled()) return false
+        val phone = PhoneCameraStore(context).load()
+        if (!phone.enabled) return false
+        return camera.host == "127.0.0.1" ||
+            camera.password == phone.livePassword ||
+            cameraSlug(camera.name) == cameraSlug(phone.name) ||
+            HubNetworkInfo.addresses().any { it.address == camera.host.trim() }
+    }
+
     /** Retorna true se a lista de câmeras mudou. Rodar fora da thread principal. */
     fun sync(context: Context, registry: CameraRegistry): Boolean {
         var changed = false
         val phone = PhoneCameraStore(context).load()
         val cloud = CloudStore(context).load()
         val thisPhoneIsCamera = phone.enabled && HubPreferences(context).isEnabled()
+        if (thisPhoneIsCamera) {
+            // Entradas antigas deste mesmo celular (com um IP que ele já teve): fica só a local.
+            val copies = registry.list().filter { it.id != LOCAL_ID && isThisPhone(context, it.config) }
+            if (copies.isNotEmpty()) {
+                val wasSelected = registry.selected()?.id in copies.map { it.id }
+                copies.forEach { registry.remove(it.id) }
+                registry.upsert(liveCamera(LOCAL_ID, phone.name, "127.0.0.1", phone.livePassword))
+                if (wasSelected) registry.select(LOCAL_ID)
+                changed = true
+            }
+        }
         val cameras = registry.list()
 
         val local = cameras.firstOrNull { it.id == LOCAL_ID }
         if (thisPhoneIsCamera) {
             val stale = local == null ||
+                local.config.host != "127.0.0.1" ||
                 local.config.password != phone.livePassword ||
                 cameraSlug(local.config.name) != cameraSlug(phone.name)
             if (stale) {

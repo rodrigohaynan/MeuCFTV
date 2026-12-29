@@ -296,7 +296,7 @@ internal class ChannelPipe(private val channel: DataChannel) {
  * [route] devolve o endereço a usar: o da câmera, se ela responde, ou um túnel local.
  */
 object RemoteAccess {
-    @Volatile var status: String = "Ainda não foi preciso usar (em casa a conexão é direta)"
+    @Volatile var status: String = "Pronto (no mesmo Wi‑Fi do Hub a conexão é direta)"
         private set
 
     @Volatile private var peer: PeerConnection? = null
@@ -343,10 +343,12 @@ object RemoteAccess {
         val host = config.host.trim()
         lastFailure = null
         if (host.isBlank() || host == "127.0.0.1" || host == "localhost") return host to localPort
+        // A câmera é deste próprio celular: nunca sai pela rede para falar consigo mesmo.
+        if (PhoneCameraSync.isThisPhone(context, config)) return "127.0.0.1" to localPort
         if (reachable(host, localPort)) return host to localPort
         val target = config.publicTarget
         if (target != null && publicPort > 0) {
-            status = "Fora de casa: tentando a porta do roteador ($target:$publicPort)..."
+            status = "Conectando pela porta do roteador..."
             if (reachable(target, publicPort, 3_000)) {
                 status = "Conectado pela porta do roteador"
                 return target to publicPort
@@ -485,9 +487,14 @@ object RemoteAccess {
             created.createDataChannel("ctrl", DataChannel.Init())
 
             // O Hub dá sinal nesta nuvem? Evita esperar à toa e explica o motivo.
-            val alive = runCatching { store.getText(Rtc.ALIVE_FILE) }.getOrNull()
+            val signal = runCatching { store.getText(Rtc.ALIVE_FILE) }.getOrNull()
                 ?.let { runCatching { JSONObject(it) }.getOrNull() }
-                ?.takeIf { it.optString("device") != Rtc.deviceId(context) }
+            val isMine = signal?.optString("device") == Rtc.deviceId(context)
+            if (isMine && HubPreferences(context).isEnabled()) {
+                // Este celular é o Hub: não há outro para chamar.
+                throw IOException("a câmera não respondeu na rede deste celular. Confira se ela está ligada e no mesmo Wi‑Fi.")
+            }
+            val alive = signal?.takeIf { !isMine }
             if (alive != null) {
                 val last = alive.optLong("time")
                 val minutes = (System.currentTimeMillis() - last) / 60_000L
@@ -668,7 +675,7 @@ object RemoteAccessHost {
         var storeKey = ""
         var store: ClipStore? = null
         val me = Rtc.deviceId(context)
-        status = "Aguardando conexões de fora de casa"
+        status = "Pronto para receber conexões"
 
         while (running.get() && generation.get() == turn) {
             try {
@@ -736,14 +743,14 @@ object RemoteAccessHost {
                 when (state) {
                     PeerConnection.IceConnectionState.CONNECTED,
                     PeerConnection.IceConnectionState.COMPLETED ->
-                        status = "Celular conectado de fora de casa • ${peers.size} conexão(ões)"
+                        status = "Celular assistindo pela internet • ${peers.size} conexão(ões)"
                     PeerConnection.IceConnectionState.FAILED,
                     PeerConnection.IceConnectionState.CLOSED -> {
                         self?.let { peer ->
                             peers.remove(peer)
                             Rtc.retire(peer)
                         }
-                        status = "Aguardando conexões de fora de casa"
+                        status = "Pronto para receber conexões"
                     }
                     else -> Unit
                 }
