@@ -805,7 +805,9 @@ fun RecordingsScreen(
     val cloud = remember { CloudStore(context).load() }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        DvrStatusCard(hubEnabled = hubEnabled, cameras = cameras)
+        // A situação fica no fim da tela; só sobe quando este Hub NÃO está gravando.
+        val problem = hubEnabled && (!cloud.dvrEnabled || !cloud.isConfigured)
+        if (problem) DvrStatusCard(hubEnabled = true, cameras = cameras)
 
         if (!cloud.isConfigured) {
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -825,6 +827,8 @@ fun RecordingsScreen(
         } else {
             CloudRecordingsCard(cloud = cloud, preferredCamera = preferredCamera)
         }
+
+        if (!problem) DvrStatusCard(hubEnabled = hubEnabled, cameras = cameras)
     }
 }
 

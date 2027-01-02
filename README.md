@@ -13,6 +13,11 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+## Novidades da v0.21.1
+
+- Mosaico com 2 câmeras: uma embaixo da outra, na largura toda da tela.
+- Gravações: a situação do Hub foi para o fim da tela (só fica no topo se o Hub não estiver gravando).
+
 ## Novidades da v0.21.0
 
 - **Som da Yoosee pela internet:** o SD dela não envia áudio. Com o som ligado, o app fica em FHD; ao tocar em "Ativar som" no SD, troca para FHD.

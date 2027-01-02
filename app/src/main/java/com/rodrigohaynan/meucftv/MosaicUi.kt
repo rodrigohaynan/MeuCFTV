@@ -119,7 +119,9 @@ fun MosaicView(
             )
         }
 
-        val columns = if (items.size <= 1) 1 else 2
+        val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val columns = mosaicColumns(items.size, landscape)
         items.chunked(columns).forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -170,6 +172,13 @@ fun MosaicView(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
         )
     }
+}
+
+/** Até 2 câmeras com o celular em pé: uma embaixo da outra, na largura toda da tela. */
+internal fun mosaicColumns(cameras: Int, landscape: Boolean): Int = when {
+    cameras <= 1 -> 1
+    cameras == 2 && !landscape -> 1
+    else -> 2
 }
 
 @Composable

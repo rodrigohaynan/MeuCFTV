@@ -123,6 +123,14 @@ class CoreTest {
     }
 
     @Test
+    fun duasCamerasUmaEmbaixoDaOutra() {
+        assertEquals(1, mosaicColumns(2, landscape = false))
+        assertEquals(2, mosaicColumns(2, landscape = true))
+        assertEquals(2, mosaicColumns(3, landscape = false))
+        assertEquals(1, mosaicColumns(1, landscape = true))
+    }
+
+    @Test
     fun sdDaYooseeNaoTemSom() {
         assertTrue(CameraConfig(rtspPath = "/onvif1").subStreamIsSilent)
         assertFalse(CameraConfig(rtspPath = "/x", subPath = "/Streaming/Channels/102").subStreamIsSilent)
