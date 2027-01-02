@@ -216,7 +216,11 @@ data class PhoneCameraSettings(
     val highQuality: Boolean = true,
     val recordAudio: Boolean = true,
     /** Senha para ver esta câmera ao vivo em outros celulares (usuário admin). */
-    val livePassword: String = ""
+    val livePassword: String = "",
+    /** Acender a lanterna quando houver movimento no escuro. */
+    val lightOnMotion: Boolean = false,
+    /** No escuro, usa exposição mais longa: imagem mais clara, com menos quadros por segundo. */
+    val nightBoost: Boolean = true
 )
 
 class PhoneCameraStore(context: Context) {
@@ -239,8 +243,14 @@ class PhoneCameraStore(context: Context) {
         rotation = prefs.getInt("rotation", 0),
         highQuality = prefs.getBoolean("high_quality", true),
         recordAudio = prefs.getBoolean("audio", true),
-        livePassword = livePassword
+        livePassword = livePassword,
+        lightOnMotion = prefs.getBoolean("light_motion", false),
+        nightBoost = prefs.getBoolean("night_boost", true)
     )
+
+    fun setLightOnMotion(on: Boolean) {
+        prefs.edit().putBoolean("light_motion", on).apply()
+    }
 
     fun save(settings: PhoneCameraSettings) {
         prefs.edit()
@@ -250,6 +260,8 @@ class PhoneCameraStore(context: Context) {
             .putInt("rotation", ((settings.rotation % 360) + 360) % 360)
             .putBoolean("high_quality", settings.highQuality)
             .putBoolean("audio", settings.recordAudio)
+            .putBoolean("light_motion", settings.lightOnMotion)
+            .putBoolean("night_boost", settings.nightBoost)
             .apply()
     }
 }

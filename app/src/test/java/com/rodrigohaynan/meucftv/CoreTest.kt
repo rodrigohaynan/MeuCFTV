@@ -71,6 +71,64 @@ class CoreTest {
         assertEquals(50, out[size - LumaMotionDetector.COLUMNS])
     }
 
+    @Test
+    fun lanternaAcendendoNaoContaComoMovimento() {
+        val random = Random(5)
+        val detector = LumaMotionDetector(3)
+        repeat(50) { detector.onFrame(scene(random)) }
+        detector.restart()
+        // Perto da lanterna clareia muito mais que longe.
+        fun lit() = scene(random).also { for (i in 0 until size / 3) it[i] += 90 }
+        repeat(60) { assertFalse(detector.onFrame(lit())) }
+        val hits = (0 until 20).count { detector.onFrame(person(lit(), it)) }
+        assertTrue("$hits", hits >= 15) // e volta a ver quem passa
+    }
+
+    // ---------- Lanterna ----------
+
+    @Test
+    fun lanternaSoAcendeComMovimentoSeEstiverEscuro() {
+        val night = NightLight()
+        night.measure(10f, 100) // dia
+        night.onMotion(0, lit = false)
+        assertFalse(night.wanted(1_000, motionEnabled = true, allowed = true))
+
+        night.measure(66f, 1_600) // noite
+        assertTrue(night.dark)
+        night.onMotion(10_000, lit = false)
+        assertTrue(night.wanted(11_000, motionEnabled = true, allowed = true))
+        assertFalse(night.wanted(11_000, motionEnabled = false, allowed = true))
+        assertFalse(night.wanted(11_000, motionEnabled = true, allowed = false))
+        night.onMotion(35_000, lit = true) // continua alguém lá: prolonga
+        assertTrue(night.wanted(60_000, motionEnabled = true, allowed = true))
+        assertFalse(night.wanted(65_001, motionEnabled = true, allowed = true))
+    }
+
+    @Test
+    fun lanternaPeloBotaoApagaSozinha() {
+        val night = NightLight()
+        night.turnOn(0)
+        assertTrue(night.wanted(4 * 60_000L, motionEnabled = false, allowed = true))
+        assertFalse(night.wanted(5 * 60_000L, motionEnabled = false, allowed = true))
+        night.turnOn(0)
+        night.turnOff()
+        assertFalse(night.wanted(1, motionEnabled = false, allowed = true))
+    }
+
+    @Test
+    fun situacaoDaLanternaVaiEVolta() {
+        val state = PhoneLightState(available = true, on = false, motion = true, dark = true)
+        assertEquals(state, PhoneLightState.decode(" " + state.encode()))
+        assertEquals(PhoneLightState(), PhoneLightState.decode("lixo"))
+    }
+
+    @Test
+    fun sdDaYooseeNaoTemSom() {
+        assertTrue(CameraConfig(rtspPath = "/onvif1").subStreamIsSilent)
+        assertFalse(CameraConfig(rtspPath = "/x", subPath = "/Streaming/Channels/102").subStreamIsSilent)
+        assertFalse(CameraConfig(rtspPath = PhoneLiveServer.PATH).subStreamIsSilent)
+    }
+
     // ---------- O que apagar quando enche ----------
 
     private val now = ClipRetention.millis("20261229-120000")!!

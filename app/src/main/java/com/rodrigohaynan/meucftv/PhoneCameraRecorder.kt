@@ -11,6 +11,8 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.graphics.ImageFormat
 import android.media.ImageReader
 import android.os.SystemClock
@@ -74,6 +76,99 @@ class PhoneCameraRecorder(
     /** O aparelho não aceitou a segunda imagem (análise de movimento). */
     private var analysisFailed = false
     @Volatile private var lastFrameAt = 0L
+
+    // ---------- Escuro e lanterna (só a thread da câmera mexe) ----------
+    private val night = NightLight()
+    @Volatile private var lightOnMotion = settings.lightOnMotion
+    private var detector: LumaMotionDetector? = null
+    private var captureBuilder: CaptureRequest.Builder? = null
+    private var captureInfo: CameraCharacteristics? = null
+    private var torchOn = false
+    private var nightApplied = false
+    private var lastLightCheckAt = 0L
+    private var exposureKnown = false
+    /** Lida por outras threads (resposta aos outros celulares). */
+    @Volatile var lightState = PhoneLightState(motion = settings.lightOnMotion)
+        private set
+
+    /** Comando vindo deste ou de outro celular. */
+    fun commandLight(command: String) {
+        when (command) {
+            PhoneLightState.MOTION_ON, PhoneLightState.MOTION_OFF -> {
+                lightOnMotion = command == PhoneLightState.MOTION_ON
+                PhoneCameraStore(context).setLightOnMotion(lightOnMotion)
+            }
+        }
+        handler?.post {
+            when (command) {
+                PhoneLightState.ON -> night.turnOn(SystemClock.elapsedRealtime())
+                PhoneLightState.OFF -> night.turnOff()
+            }
+            updateLight()
+        }
+    }
+
+    private val captureCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(
+            captureSession: CameraCaptureSession,
+            request: CaptureRequest,
+            result: TotalCaptureResult
+        ) {
+            val now = SystemClock.elapsedRealtime()
+            if (captureSession !== session || now - lastLightCheckAt < 500L) return
+            lastLightCheckAt = now
+            val exposure = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+            val iso = result.get(CaptureResult.SENSOR_SENSITIVITY)
+            exposureKnown = exposure != null && iso != null
+            if (!torchOn && exposure != null && iso != null) night.measure(exposure / 1_000_000f, iso)
+            updateLight()
+        }
+    }
+
+    private fun torchAllowed(): Boolean =
+        captureInfo?.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+            session != null && !DeviceHeat.hot &&
+            !(PowerOutage.active && PowerOutage.batteryPct in 0..30)
+
+    /** Aplica lanterna e exposição longa quando algo mudou. */
+    private fun updateLight() {
+        val allowed = torchAllowed()
+        val wantTorch = night.wanted(SystemClock.elapsedRealtime(), lightOnMotion, allowed)
+        val wantNight = settings.nightBoost && night.dark && !wantTorch && !saving
+        if (wantTorch != torchOn || wantNight != nightApplied) {
+            val torchChanged = wantTorch != torchOn
+            torchOn = wantTorch
+            nightApplied = wantNight
+            // A cena muda de brilho de repente: não pode contar como movimento.
+            if (torchChanged) detector?.restart()
+            applyCapture()
+        }
+        lightState = PhoneLightState(allowed, torchOn, lightOnMotion, night.dark)
+    }
+
+    private fun applyCapture() {
+        val builder = captureBuilder ?: return
+        val activeSession = session ?: return
+        val info = captureInfo ?: return
+        runCatching {
+            builder.set(
+                CaptureRequest.FLASH_MODE,
+                if (torchOn) CameraMetadata.FLASH_MODE_TORCH else CameraMetadata.FLASH_MODE_OFF
+            )
+            val range = (if (nightApplied) pickNightRange(info) else null) ?: pickFpsRange(info)
+            if (range != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
+            val steps = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+            val step = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
+            if (steps != null && step > 0f) {
+                // +1 ponto de exposição no escuro.
+                builder.set(
+                    CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,
+                    if (nightApplied) (1f / step).toInt().coerceIn(steps.lower, steps.upper) else 0
+                )
+            }
+            activeSession.setRepeatingRequest(builder.build(), captureCallback, handler)
+        }.onFailure { onStatus("falha ao ajustar a luz (${describe(it)})") }
+    }
 
     /** Religa se a câmera parar de mandar imagem sem avisar erro. */
     private val stallCheck = object : Runnable {
@@ -191,11 +286,8 @@ class PhoneCameraRecorder(
                 )
             val characteristics = manager.getCameraCharacteristics(cameraId)
             val size = pickSize(characteristics)
-            val motionReader = if (recordClips && cloud.motionSensitivity > 0 && !analysisFailed) {
-                createAnalyzer(characteristics)
-            } else {
-                null
-            }
+            // Também sem gravar: a lanterna por movimento usa a mesma análise.
+            val motionReader = if (!analysisFailed) createAnalyzer(characteristics) else null
             analyzer = motionReader
 
             val segmentWriter = if (recordClips) {
@@ -366,7 +458,9 @@ class PhoneCameraRecorder(
                             if (range != null) {
                                 builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
                             }
-                            captureSession.setRepeatingRequest(builder.build(), null, handler)
+                            captureBuilder = builder
+                            captureInfo = characteristics
+                            applyInitialCapture(captureSession, builder)
                             onStatus(
                                 if (mode == PhoneCamMode.COOLING) "celular quente: gravando leve (480p) até esfriar"
                                 else if (light) "⚡ falta de energia: gravando leve (480p, 10 quadros/s)"
@@ -406,7 +500,8 @@ class PhoneCameraRecorder(
             ?.filter { it.width in 160..720 && it.height in 120..720 }
             ?.minByOrNull { it.width * it.height }
             ?: return@runCatching null
-        val detector = LumaMotionDetector(cloud.motionSensitivity)
+        val motion = LumaMotionDetector(cloud.motionSensitivity.takeIf { it > 0 } ?: 2)
+        detector = motion
         val cells = IntArray(LumaMotionDetector.COLUMNS * LumaMotionDetector.ROWS)
         var lastAt = 0L
         ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2).apply {
@@ -420,7 +515,14 @@ class PhoneCameraRecorder(
                         LumaMotionDetector.sample(
                             plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride, cells
                         )
-                        if (detector.onFrame(cells)) writer?.noteMotion()
+                        if (!exposureKnown && !torchOn) night.measureBrightness(cells.average().toInt())
+                        if (motion.onFrame(cells)) {
+                            if (cloud.motionSensitivity > 0) writer?.noteMotion()
+                            if (lightOnMotion) {
+                                night.onMotion(now, torchOn)
+                                updateLight()
+                            }
+                        }
                     }
                 }
             }, handler)
@@ -595,6 +697,11 @@ class PhoneCameraRecorder(
     private fun closePipeline() {
         generation++
         PhoneLiveServer.requestKeyFrame = null
+        captureBuilder = null
+        detector = null
+        torchOn = false
+        nightApplied = false
+        lightState = lightState.copy(available = false, on = false)
         audioRunning = false
         runCatching { audioThread?.join(1_500) }
         audioThread = null
@@ -657,6 +764,16 @@ class PhoneCameraRecorder(
         ).firstOrNull()
 
         return best ?: Size(1280, 720)
+    }
+
+    /** Faixa que deixa a câmera baixar até ~7-10 quadros/s no escuro, para captar mais luz. */
+    private fun pickNightRange(characteristics: CameraCharacteristics): Range<Int>? =
+        characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?.filter { it.lower in 5 until FPS && it.upper in FPS..30 }
+            ?.minWithOrNull(compareBy({ it.lower }, { it.upper }))
+
+    private fun applyInitialCapture(captureSession: CameraCaptureSession, builder: CaptureRequest.Builder) {
+        captureSession.setRepeatingRequest(builder.build(), captureCallback, handler)
     }
 
     private fun pickFpsRange(characteristics: CameraCharacteristics): Range<Int>? {

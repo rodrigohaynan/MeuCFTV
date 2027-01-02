@@ -493,6 +493,11 @@ class HubService : Service() {
         }
 
         phoneSlug = slug
+        PhoneLiveServer.lightControl = { command ->
+            val recorder = phoneRecorder
+            if (command != null) recorder?.commandLight(command)
+            recorder?.lightState ?: PhoneLightState()
+        }
         phoneRecorder = PhoneCameraRecorder(
             context = this,
             settings = settings,

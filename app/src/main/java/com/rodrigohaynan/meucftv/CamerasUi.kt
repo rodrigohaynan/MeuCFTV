@@ -497,6 +497,18 @@ fun PhoneCameraCard(
                     checked = draft.recordAudio,
                     onChange = { draft = draft.copy(recordAudio = it) }
                 )
+
+                SwitchRow(
+                    label = "Clarear a imagem no escuro",
+                    checked = draft.nightBoost,
+                    onChange = { draft = draft.copy(nightBoost = it) }
+                )
+
+                SwitchRow(
+                    label = "Acender a lanterna com movimento no escuro",
+                    checked = draft.lightOnMotion,
+                    onChange = { draft = draft.copy(lightOnMotion = it) }
+                )
             }
 
             Button(

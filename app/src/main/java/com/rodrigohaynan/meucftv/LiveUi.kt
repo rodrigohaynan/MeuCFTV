@@ -56,7 +56,7 @@ import androidx.compose.ui.unit.sp
 
 enum class LiveIcon {
     SPEAKER, SPEAKER_OFF, MIC, CAMERA, VIDEO, RECORDING, FULLSCREEN, FULLSCREEN_EXIT,
-    CLOUD, JOYSTICK, ARROW_UP, ARROW_DOWN, ARROW_LEFT, ARROW_RIGHT
+    CLOUD, JOYSTICK, LIGHT, ARROW_UP, ARROW_DOWN, ARROW_LEFT, ARROW_RIGHT
 }
 
 @Composable
@@ -187,6 +187,15 @@ fun LineIcon(
                     tint, topLeft = p(0.18f, 0.58f), size = Size(w * 0.68f, h * 0.17f),
                     cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
                 )
+            }
+
+            LiveIcon.LIGHT -> {
+                // Lâmpada
+                drawCircle(tint, radius = w * 0.25f, center = p(0.5f, 0.40f), style = stroke)
+                drawLine(tint, p(0.40f, 0.74f), p(0.60f, 0.74f), stroke.width, StrokeCap.Round)
+                drawLine(tint, p(0.44f, 0.86f), p(0.56f, 0.86f), stroke.width, StrokeCap.Round)
+                drawLine(tint, p(0.10f, 0.40f), p(0.16f, 0.40f), stroke.width, StrokeCap.Round)
+                drawLine(tint, p(0.84f, 0.40f), p(0.90f, 0.40f), stroke.width, StrokeCap.Round)
             }
 
             LiveIcon.JOYSTICK -> {
@@ -406,10 +415,12 @@ class LiveState(
     val talkbackCodec: TalkbackCodec,
     val status: String,
     val isPhoneCamera: Boolean = false,
-    val playing: Boolean = true
+    val playing: Boolean = true,
+    /** Está em SD e o SD desta câmera não tem som (Yoosee). */
+    val silentSd: Boolean = false
 )
 
-private enum class LivePanel { PTZ, TALK, SOUND }
+private enum class LivePanel { PTZ, TALK, SOUND, LIGHT }
 
 /** Aba Ao vivo, inspirada no layout do Yoosee. [player] desenha o vídeo. */
 @Composable
@@ -514,7 +525,11 @@ fun LiveScreen(
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                (if (state.audioDetected) "Áudio da câmera ativo" else "Sem áudio da câmera") +
+                (when {
+                    state.audioDetected -> "Áudio da câmera ativo"
+                    state.silentSd -> "Sem som no SD • toque em FHD para ouvir"
+                    else -> "Sem áudio da câmera"
+                }) +
                     " • volume ${state.volumePercent}%" +
                     (if (state.muted) " (mudo)" else ""),
                 style = MaterialTheme.typography.bodySmall,
@@ -533,6 +548,9 @@ fun LiveScreen(
                 FunctionItem("PTZ", LiveIcon.JOYSTICK, panel == LivePanel.PTZ) { panel = LivePanel.PTZ }
                 FunctionItem("Interfone", LiveIcon.MIC, panel == LivePanel.TALK) { panel = LivePanel.TALK }
             }
+            if (state.isPhoneCamera) {
+                FunctionItem("Luz", LiveIcon.LIGHT, panel == LivePanel.LIGHT) { panel = LivePanel.LIGHT }
+            }
             FunctionItem("Nuvem", LiveIcon.CLOUD, false) { actions.onOpenRecordings() }
             FunctionItem("Som", LiveIcon.SPEAKER, panel == LivePanel.SOUND) { panel = LivePanel.SOUND }
         }
@@ -549,6 +567,8 @@ fun LiveScreen(
                 LivePanel.PTZ -> PtzPad(onMove = actions.onPtzMove, onTest = actions.onPtzTest)
                 LivePanel.TALK -> TalkPanel(state, actions)
                 LivePanel.SOUND -> SoundPanel(state, actions)
+                LivePanel.LIGHT -> state.cameras.firstOrNull { it.id == state.selectedId }
+                    ?.let { LightPanel(it.config) }
             }
         }
 
@@ -805,7 +825,11 @@ private fun SoundPanel(state: LiveState, actions: LiveActions) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            if (state.audioDetected) "Áudio da câmera detectado" else "Aguardando áudio da câmera",
+            when {
+                state.audioDetected -> "Áudio da câmera detectado"
+                state.silentSd -> "Esta câmera só envia som em FHD"
+                else -> "Aguardando áudio da câmera"
+            },
             style = MaterialTheme.typography.bodyMedium
         )
         Text(

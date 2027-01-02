@@ -106,15 +106,40 @@ class DeviceTest {
                 recordClips = recording
             ) { log += it }
             PhoneLiveServer.start("Vivo", "12345678")
+            PhoneLiveServer.lightControl = { command ->
+                if (command != null) recorder.commandLight(command)
+                recorder.lightState
+            }
             recorder.start()
             try {
                 Thread.sleep(8_000)
                 val received = watch(15_000)
                 assertTrue("gravando=$recording recebeu $received; $log; ${threads()}",
                     received.getOrDefault(0, 0) > 30 && received.getOrDefault(2, 0) > 50)
+
+                // Lanterna: o comando chega, fica guardado e o vídeo continua.
+                val live = CameraConfig(
+                    host = "127.0.0.1", rtspPort = PhoneLiveServer.PORT, rtspPath = PhoneLiveServer.PATH,
+                    password = "12345678"
+                )
+                PhoneLightClient.send(context, live, PhoneLightState.MOTION_ON)
+                PhoneLightClient.send(context, live, PhoneLightState.ON)
+                Thread.sleep(2_000)
+                val light = PhoneLightClient.send(context, live, null)!!
+                android.util.Log.i("MeuCFTV-Teste", "lanterna: $light")
+                assertTrue("$light", light.motion)
+                assertTrue(PhoneCameraStore(context).load().lightOnMotion)
+                assertEquals("$light", light.available, light.on)
+                val after = watch(8_000)
+                assertTrue("parou com a lanterna: $after; $log", after.getOrDefault(0, 0) > 15)
+                PhoneLightClient.send(context, live, PhoneLightState.MOTION_OFF)
+                PhoneLightClient.send(context, live, PhoneLightState.OFF)
+                Thread.sleep(1_500)
+                assertEquals(false, PhoneLightClient.send(context, live, null)!!.on)
             } finally {
                 recorder.stop()
                 PhoneLiveServer.stop()
+                PhoneLiveServer.lightControl = null
                 outbox.deleteRecursively()
             }
             Thread.sleep(3_000)

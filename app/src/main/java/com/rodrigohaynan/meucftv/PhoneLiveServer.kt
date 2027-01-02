@@ -106,6 +106,8 @@ object PhoneLiveServer {
     /** Pede ao codificador um quadro completo já: quem acabou de conectar vê a imagem na hora. */
     @Volatile var requestKeyFrame: (() -> Unit)? = null
     @Volatile private var lastKeyRequestAt = 0L
+    /** Lanterna do celular-câmera: recebe o comando (ou null) e devolve a situação. */
+    @Volatile var lightControl: ((String?) -> PhoneLightState)? = null
 
     private fun askKeyFrame() {
         val now = System.nanoTime() / 1_000_000L
@@ -371,6 +373,18 @@ object PhoneLiveServer {
                 "TEARDOWN" -> {
                     reply(cseq, "200 OK", listOf("Session: $sessionId"))
                     close()
+                }
+
+                "GET_PARAMETER", "SET_PARAMETER" -> {
+                    // Lanterna: o comando vem no cabeçalho; a resposta traz a situação.
+                    val command = headers[PhoneLightState.HEADER.lowercase()]?.trim()
+                        ?.takeIf { method == "SET_PARAMETER" }
+                    val light = runCatching { lightControl?.invoke(command) }.getOrNull() ?: PhoneLightState()
+                    reply(
+                        cseq,
+                        "200 OK",
+                        listOf("Session: $sessionId", "${PhoneLightState.HEADER}: ${light.encode()}")
+                    )
                 }
 
                 else -> reply(cseq, "200 OK", listOf("Session: $sessionId"))

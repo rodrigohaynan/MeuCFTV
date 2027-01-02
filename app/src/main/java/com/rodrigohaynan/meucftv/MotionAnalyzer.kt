@@ -16,10 +16,21 @@ internal class LumaMotionDetector(private val sensitivity: Int) {
     private var background: FloatArray? = null
     private var frames = 0
     private var streak = 0
+    private var ignore = 0
+
+    /** A luz mudou de propósito (lanterna): espera a câmera se ajustar e reaprende a cena. */
+    fun restart() {
+        background = null
+        ignore = SETTLE_FRAMES
+    }
 
     /** [cells] = brilho médio (0..255) de cada bloco da imagem. */
     fun onFrame(cells: IntArray): Boolean {
         if (sensitivity <= 0 || cells.isEmpty()) return false
+        if (ignore > 0) {
+            ignore--
+            return false
+        }
         val bg = background
         if (bg == null || bg.size != cells.size) {
             reset(cells)
@@ -68,6 +79,7 @@ internal class LumaMotionDetector(private val sensitivity: Int) {
 
     companion object {
         const val WARMUP_FRAMES = 10
+        const val SETTLE_FRAMES = 8
         const val COLUMNS = 32
         const val ROWS = 24
 

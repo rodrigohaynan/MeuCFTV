@@ -46,6 +46,10 @@ data class CameraConfig(
     val mainStreamPath: String
         get() = if (subPath.isBlank() && rtspPath.trim().trim('/').lowercase() == "onvif2") "/onvif1" else rtspPath
 
+    /** O SD das Yoosee (/onvif2) vem sem som; o áudio só existe na imagem principal. */
+    val subStreamIsSilent: Boolean
+        get() = subStreamPath?.trim('/')?.lowercase() == "onvif2"
+
     /** Imagem SD (mais leve), se a câmera tiver. */
     val subStreamPath: String?
         get() = subPath.trim().takeIf { it.isNotEmpty() }

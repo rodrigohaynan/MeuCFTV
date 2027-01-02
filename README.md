@@ -13,6 +13,12 @@ Aplicativo Android próprio para câmeras IP compatíveis com RTSP e ONVIF.
 
 
 
+## Novidades da v0.21.0
+
+- **Som da Yoosee pela internet:** o SD dela não envia áudio. Com o som ligado, o app fica em FHD; ao tocar em "Ativar som" no SD, troca para FHD.
+- **Lanterna do celular-câmera:** botão Ao vivo › Luz (acende e apaga de longe) e opção de acender com movimento no escuro.
+- **Imagem mais clara no escuro:** exposição mais longa automática na câmera do celular.
+
 ## Novidades da v0.20.1
 
 - No Hub, a câmera do próprio celular volta a aparecer no Ao vivo: uma entrada antiga dele, com IP que mudou, fazia o Hub chamar a si mesmo pela internet. A entrada repetida some sozinha.

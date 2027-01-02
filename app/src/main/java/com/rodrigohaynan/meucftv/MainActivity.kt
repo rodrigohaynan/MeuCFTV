@@ -465,7 +465,10 @@ private fun MeuCftvApp() {
             onPlayingChanged = { livePlaying = it },
             onRemote = { remote ->
                 // Fora de casa: começa em SD (menos dados e conexão mais firme).
-                if (remote && liveHd && !autoSdApplied) {
+                if (remote && liveHd && !autoSdApplied && config.subStreamIsSilent && !muted && volumePercent > 0) {
+                    // Yoosee com o som ligado: no SD ela fica muda, então continua em FHD.
+                    status = "Em FHD para ter som. No SD gasta menos dados, mas esta câmera fica sem som."
+                } else if (remote && liveHd && !autoSdApplied) {
                     autoSdApplied = true
                     liveHd = false
                     status = "Qualidade SD para economizar dados (toque em FHD para trocar)"
@@ -489,8 +492,20 @@ private fun MeuCftvApp() {
         talkbackCodec = config.talkbackCodec,
         status = status,
         isPhoneCamera = config.rtspPath == PhoneLiveServer.PATH,
-        playing = livePlaying
+        playing = livePlaying,
+        silentSd = hdAvailable && !liveHd && config.subStreamIsSilent
     )
+
+    /** Pediu som e a câmera está no SD mudo: passa para FHD. */
+    fun leaveSilentSd() {
+        if (hdAvailable && !liveHd && config.subStreamIsSilent && !muted && volumePercent > 0 &&
+            !streamController.isRecording()
+        ) {
+            liveHd = true
+            audioDetected = false
+            status = "Trocado para FHD: no SD esta câmera não envia som"
+        }
+    }
 
     val liveActions = LiveActions(
         onSelectCamera = { selectCamera(it) },
@@ -500,7 +515,12 @@ private fun MeuCftvApp() {
             } else {
                 liveHd = !liveHd
                 audioDetected = false
-                status = if (liveHd) "Qualidade alta (FHD)" else "Qualidade econômica (SD)"
+                autoSdApplied = true // a escolha do usuário vale
+                status = when {
+                    liveHd -> "Qualidade alta (FHD)"
+                    config.subStreamIsSilent -> "Qualidade econômica (SD): esta câmera fica sem som no SD"
+                    else -> "Qualidade econômica (SD)"
+                }
             }
         },
         onVolumeDown = {
@@ -524,6 +544,7 @@ private fun MeuCftvApp() {
                 0
             )
             refreshVolume()
+            leaveSilentSd()
         },
         onVolumeUp = {
             audioManager.adjustStreamVolume(
@@ -532,6 +553,7 @@ private fun MeuCftvApp() {
                 AudioManager.FLAG_SHOW_UI
             )
             refreshVolume()
+            leaveSilentSd()
         },
         onToggleRecording = {
             if (streamController.isRecording()) {

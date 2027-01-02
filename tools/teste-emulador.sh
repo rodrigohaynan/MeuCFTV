@@ -65,6 +65,7 @@ sleep 6; shot 2-b-pedido
 adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -qi "battery" && adb shell input keyevent BACK
 adb shell am start -n $PKG/.MainActivity; sleep 20; shot 2-camera
 tap "Ao vivo" ; sleep 20; shot 3-aovivo
+tap "Luz"; sleep 4; shot 3-b-luz
 tap "Gravações"; sleep 4; shot 4-gravacoes
 tap "Configurações"; sleep 3; shot 5-config
 # Minimiza e volta (o video precisa parar e voltar sem erro).
